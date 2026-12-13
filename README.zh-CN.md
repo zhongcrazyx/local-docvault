@@ -8,6 +8,14 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+<p align="center">
+  <img src="docs/screenshots/light-mode.png" alt="Local DocVault — 宣纸暖白主题" width="49%" />
+  <img src="docs/screenshots/dark-mode.png" alt="Local DocVault — 墨砚深色主题与 FTS5 检索高亮" width="49%" />
+</p>
+<p align="center">
+  <em>零构建三栏书房阅读台：宣纸暖白 / 墨砚深色双主题、实时 SQLite FTS5 关键词高亮与顶栏一键 EN/中文 切换。</em>
+</p>
+
 ---
 
 ## 核心特性

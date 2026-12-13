@@ -10,6 +10,14 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+<p align="center">
+  <img src="docs/screenshots/light-mode.png" alt="Local DocVault — Light Paper Theme" width="49%" />
+  <img src="docs/screenshots/dark-mode.png" alt="Local DocVault — Dark Ink Theme with FTS5 Search" width="49%" />
+</p>
+<p align="center">
+  <em>Zero-build three-pane reader: Warm Paper (light) &amp; Ink Stone (dark) themes with live SQLite FTS5 highlighting and EN/中文 UI switching.</em>
+</p>
+
 ---
 
 ## Why Local DocVault?
