@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Local DocVault Getting Started Guide</title>
+</head>
+<body>
+  <h1>Getting Started with Local DocVault</h1>
+  <p>Local DocVault keeps your files exactly where they live on disk. Every mounted directory is scanned strictly read-only.</p>
+  <h2>Three Steps to Index Your Library</h2>
+  <ol>
+    <li>Add one or more folders via <code>docvault mount add /path/to/docs</code> or the web Mount Manager.</li>
+    <li>Run <code>docvault scan</code> (or let the 90-second background indexer run automatically).</li>
+    <li>Press <code>/</code> in the web reader to search across PDF, Word, Excel, PowerPoint, Markdown, CSV, and HTML files.</li>
+  </ol>
+  <h2>Security Note</h2>
+  <p>HTML files downloaded from the raw endpoint are always served as sandboxed attachments with <code>X-Content-Type-Options: nosniff</code> so embedded scripts never execute in the DocVault origin.</p>
+</body>
+</html>

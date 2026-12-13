@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local DocVault runtime data (never commit local indexes or API configs)
+data/
+logs/
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+ai_config.json
+mounts.json
+categories.json
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

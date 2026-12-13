@@ -1,0 +1,6 @@
+Date,Category,Item,Department,AmountUSD,Status
+2026-01-12,Infrastructure,CI Runner Minutes,Engineering,120.00,Approved
+2026-01-25,Software,Domain & TLS Renewal,Operations,48.00,Approved
+2026-02-04,Hardware,External Backup SSD,Engineering,189.50,Approved
+2026-02-18,Research,Technical Standards PDF Pack,Research,95.00,Pending
+2026-03-03,Community,Documentation Hosting,Product,0.00,Approved

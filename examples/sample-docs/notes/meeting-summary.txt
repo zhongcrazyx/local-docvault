@@ -1,0 +1,14 @@
+Architecture Review Meeting Summary
+Date: 2026-03-10
+Topic: Offline Mount Safety & Concurrent Write Isolation
+
+Key Decisions:
+1. Never purge indexed rows when an external drive or network share is temporarily offline.
+   Keep existing FTS5 entries and manual tags intact until the mount returns or is explicitly disabled.
+2. Perform all CPU-heavy document extraction outside the SQLite write lock.
+   Commit metadata updates in small BEGIN IMMEDIATE batches so UI starring and tagging stay responsive.
+3. Always use SQLite's native online backup API before bulk AI metadata imports so uncheckpointed WAL transactions are preserved.
+
+Action Items:
+- Add automated unit tests verifying lock-free extraction and WAL snapshot integrity.
+- Document custom categories.json configuration in README.

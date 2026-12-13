@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>DocVault · Local Document Vault</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="icon brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/>
+          <path d="M4 19a2 2 0 0 1 2-2h14"/>
+          <path d="M8.5 7.5h7M8.5 11h5"/>
+        </svg>
+        <div class="brand-text">
+          <h1 class="brand-title">DocVault</h1>
+          <span class="brand-sub" data-i18n="brandSub">Local Document Vault</span>
+        </div>
+        <span class="total-badge" id="totalBadge" data-i18n="loading">Loading</span>
+      </div>
+
+      <div class="search-wrap" role="search">
+        <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/>
+          <path d="m20 20-3.5-3.5"/>
+        </svg>
+        <input
+          id="searchInput"
+          class="search-input"
+          type="search"
+          placeholder="Search PDF, Word, Excel, PPT, Markdown body or filename (press / to focus)"
+          data-i18n-placeholder="searchPlaceholder"
+          autocomplete="off"
+          aria-label="Search all documents"
+        >
+        <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="sync-pill" id="syncStatus" role="status" aria-live="polite" data-i18n="ready">Ready</span>
+        <button type="button" class="btn btn-subtle" id="btnScanNow" data-i18n-title="scanNowTitle" title="Run an immediate incremental scan across all mounted folders">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <path d="M21 3v6h-6"/>
+          </svg>
+          <span data-i18n="syncIndex">Sync Index</span>
+        </button>
+        <button type="button" class="btn btn-subtle" id="btnOpenMounts">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          </svg>
+          <span data-i18n="manageFolders">Mounts</span>
+        </button>
+        <button type="button" class="btn btn-subtle btn-lang" id="btnLang" title="Switch language / 切换语言" aria-label="Switch language">EN/中文</button>
+        <button type="button" class="btn btn-icon" id="btnTheme" data-i18n-title="themeTitle" title="Toggle light/dark theme" aria-label="Toggle light or dark theme">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar" aria-label="Document categories and folder filters">
+        <section class="nav-section">
+          <button type="button" class="nav-item active" data-filter="all" id="navAll">
+            <span class="nav-left">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+              <span data-i18n="allDocs">All Documents</span>
+            </span>
+            <span class="count" id="countAll">0</span>
+          </button>
+          <button type="button" class="nav-item" data-filter="starred" id="navStarred">
+            <span class="nav-left">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.9 5.88 6.49.94-4.7 4.58 1.11 6.46L12 17.8l-5.8 3.06 1.11-6.46-4.7-4.58 6.49-.94z"/></svg>
+              <span data-i18n="starred">Starred</span>
+            </span>
+            <span class="count" id="countStarred">0</span>
+          </button>
+        </section>
+
+        <section class="nav-section">
+          <h2 class="nav-heading" data-i18n="categories">Categories</h2>
+          <div id="categoryList" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section">
+          <h2 class="nav-heading" data-i18n="formats">Formats</h2>
+          <div id="formatChips" class="chip-grid"></div>
+        </section>
+
+        <section class="nav-section">
+          <h2 class="nav-heading" data-i18n="mounts">Mounted Folders</h2>
+          <div id="mountList" class="nav-list"></div>
+        </section>
+
+        <section class="nav-section" id="tagSection" hidden>
+          <h2 class="nav-heading" data-i18n="tags">Tags</h2>
+          <div id="tagChips" class="chip-grid"></div>
+        </section>
+      </aside>
+
+      <section class="list-pane" aria-label="Document list">
+        <div class="list-toolbar">
+          <div class="list-meta" id="listMeta">0 docs</div>
+          <div class="list-controls">
+            <label class="sr-only" for="sortSelect" data-i18n="sortLabel">Sort by</label>
+            <select id="sortSelect" class="select-compact">
+              <option value="mtime_desc" data-i18n="sortRecent">Recently Modified</option>
+              <option value="relevance" data-i18n="sortRelevance">Relevance</option>
+              <option value="name_asc" data-i18n="sortName">Filename A–Z</option>
+              <option value="size_desc" data-i18n="sortSize">Largest First</option>
+              <option value="mtime_asc" data-i18n="sortOldest">Oldest Modified</option>
+            </select>
+          </div>
+        </div>
+        <div id="activeFilters" class="active-filters" hidden></div>
+        <div id="docList" class="doc-list" role="listbox" aria-label="Search results"></div>
+        <nav class="pagination" id="pagination" aria-label="Pagination" hidden>
+          <button type="button" class="btn btn-subtle" id="btnPrevPage" data-i18n="prevPage">Previous</button>
+          <span class="page-info" id="pageInfo">1 / 1</span>
+          <button type="button" class="btn btn-subtle" id="btnNextPage" data-i18n="nextPage">Next</button>
+        </nav>
+      </section>
+
+      <main class="reader-pane" aria-label="Document reader">
+        <div id="readerEmpty" class="reader-empty">
+          <svg class="icon empty-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <path d="M14 2v6h6M8 13h8M8 17h6"/>
+          </svg>
+          <h2 data-i18n="emptyHeading">Select a document to start reading</h2>
+          <p data-i18n="emptyDesc">Supports Markdown rendering, native embedded PDF viewing, multi-sheet Excel previews, PPT slide outlines, and one-click local app launch.</p>
+        </div>
+
+        <article id="readerView" class="reader-view" hidden>
+          <header class="reader-header">
+            <div class="reader-title-row">
+              <div class="reader-heading-group">
+                <span class="fmt-badge" id="readerFmt">MD</span>
+                <h2 class="reader-title" id="readerTitle"></h2>
+              </div>
+              <div class="reader-actions">
+                <button type="button" class="btn btn-icon" id="btnStarDoc" data-i18n-title="starTitle" title="Toggle star" aria-label="Toggle star">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.9 5.88 6.49.94-4.7 4.58 1.11 6.46L12 17.8l-5.8 3.06 1.11-6.46-4.7-4.58 6.49-.94z"/></svg>
+                </button>
+                <button type="button" class="btn btn-primary" id="btnOpenExternal">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7M10 14 21 3M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+                  <span data-i18n="openExternal">Open in App</span>
+                </button>
+                <button type="button" class="btn btn-subtle" id="btnRevealFolder" data-i18n="revealFolder">Reveal Folder</button>
+              </div>
+            </div>
+
+            <div class="reader-path" id="readerPath"></div>
+
+            <div class="reader-meta-bar">
+              <div class="meta-control">
+                <label for="readerCategorySelect" data-i18n="categoryLabel">Category</label>
+                <select id="readerCategorySelect" class="select-compact"></select>
+              </div>
+              <span class="meta-sep" aria-hidden="true">·</span>
+              <span class="meta-info" id="readerSubcat"></span>
+              <span class="meta-sep" aria-hidden="true">·</span>
+              <span class="meta-info" id="readerStats"></span>
+            </div>
+
+            <div class="reader-tags-bar">
+              <div id="readerTags" class="tag-pills"></div>
+              <form id="tagAddForm" class="tag-add-form">
+                <input id="tagAddInput" type="text" placeholder="+ Add tag & Enter" data-i18n-placeholder="addTagPlaceholder" maxlength="30" aria-label="Add document tag">
+              </form>
+            </div>
+
+            <div id="readerNote" class="reader-notice" hidden></div>
+          </header>
+
+          <div id="readerModeSwitch" class="mode-switch" hidden>
+            <button type="button" class="tab-btn active" data-pdf-view="embed" data-i18n="pdfEmbed">Embedded PDF</button>
+            <button type="button" class="tab-btn" data-pdf-view="text" data-i18n="pdfText">Extracted Text</button>
+          </div>
+
+          <div id="readerBody" class="reader-body"></div>
+        </article>
+      </main>
+    </div>
+  </div>
+
+  <!-- Mount manager dialog with light-dismiss support -->
+  <dialog id="mountsDialog" class="modal-dialog" closedby="any" aria-labelledby="mountsDialogTitle">
+    <div class="dialog-inner">
+      <header class="dialog-header">
+        <h2 id="mountsDialogTitle" data-i18n="mountsDialogTitle">Manage Mounted Folders (Read-Only)</h2>
+        <button type="button" class="btn btn-icon" id="btnCloseMounts" aria-label="Close dialog">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </header>
+      <p class="dialog-desc" data-i18n="mountsDialogDesc">All mounted folders are scanned strictly read-only — original files are never moved or modified. Background sync checks for changes every 90 seconds.</p>
+
+      <div id="mountsDialogList" class="mounts-dialog-list"></div>
+
+      <form id="addMountForm" class="add-mount-form">
+        <h3 data-i18n="addMountHeading">Add Folder Mount</h3>
+        <div class="form-row">
+          <input id="newMountName" type="text" placeholder="Display name (e.g. Research)" data-i18n-placeholder="mountNamePlaceholder" required>
+          <input id="newMountPath" type="text" placeholder="/path/to/your/documents" data-i18n-placeholder="mountPathPlaceholder" required>
+        </div>
+        <label class="checkbox-row">
+          <input id="newMountAiExclude" type="checkbox">
+          <span data-i18n="aiExcludeLabel">Exclude from AI classification exports (privacy lock)</span>
+        </label>
+        <div class="form-actions">
+          <span id="mountFormMsg" class="form-msg" role="alert"></span>
+          <button type="submit" class="btn btn-primary" data-i18n="addAndScan">Add & Scan</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
