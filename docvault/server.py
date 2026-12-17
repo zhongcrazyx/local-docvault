@@ -20,6 +20,7 @@ from .config import (
     DB_PATH,
     MOUNTS_PATH,
     WEB_DIR,
+    _MOUNTS_LOCK,
     ensure_runtime_dirs,
     load_mounts,
     save_mounts,
@@ -355,36 +356,38 @@ def create_app(
         if not raw_path or not os.path.isdir(raw_path):
             raise HTTPException(status_code=400, detail=f"Directory does not exist: {raw_path}")
         norm = os.path.normpath(os.path.abspath(raw_path))
-        mounts = get_mounts()
-        for m in mounts:
-            if os.path.normcase(os.path.normpath(m["path"])) == os.path.normcase(norm):
-                raise HTTPException(status_code=409, detail="Directory is already mounted")
-        new_mount = {
-            "id": f"m_{uuid.uuid4().hex[:8]}",
-            "name": body.name.strip() or Path(norm).name,
-            "path": norm,
-            "group": body.group.strip() or "Custom",
-            "enabled": True,
-            "readonly": True,
-            "ai_exclude": bool(body.ai_exclude),
-        }
-        mounts.append(new_mount)
-        save_mounts(mounts, mounts_path)
+        with _MOUNTS_LOCK:
+            mounts = get_mounts()
+            for m in mounts:
+                if os.path.normcase(os.path.normpath(m["path"])) == os.path.normcase(norm):
+                    raise HTTPException(status_code=409, detail="Directory is already mounted")
+            new_mount = {
+                "id": f"m_{uuid.uuid4().hex[:8]}",
+                "name": body.name.strip() or Path(norm).name,
+                "path": norm,
+                "group": body.group.strip() or "Custom",
+                "enabled": True,
+                "readonly": True,
+                "ai_exclude": bool(body.ai_exclude),
+            }
+            mounts.append(new_mount)
+            save_mounts(mounts, mounts_path)
         indexer.trigger_now(force=False)
         return JSONResponse(new_mount, status_code=201)
 
     @app.patch("/api/mounts/{mount_id}")
     def api_update_mount(mount_id: str, body: MountUpdateBody, request: Request):
         _verify_local_write(request)
-        mounts = get_mounts()
-        hit = next((m for m in mounts if m["id"] == mount_id), None)
-        if not hit:
-            raise HTTPException(status_code=404, detail="Mount not found")
-        if body.enabled is not None:
-            hit["enabled"] = bool(body.enabled)
-        if body.ai_exclude is not None:
-            hit["ai_exclude"] = bool(body.ai_exclude)
-        save_mounts(mounts, mounts_path)
+        with _MOUNTS_LOCK:
+            mounts = get_mounts()
+            hit = next((m for m in mounts if m["id"] == mount_id), None)
+            if not hit:
+                raise HTTPException(status_code=404, detail="Mount not found")
+            if body.enabled is not None:
+                hit["enabled"] = bool(body.enabled)
+            if body.ai_exclude is not None:
+                hit["ai_exclude"] = bool(body.ai_exclude)
+            save_mounts(mounts, mounts_path)
         if body.enabled is not None:
             indexer.trigger_now(force=False)
         return hit
@@ -392,11 +395,12 @@ def create_app(
     @app.delete("/api/mounts/{mount_id}")
     def api_delete_mount(mount_id: str, request: Request):
         _verify_local_write(request)
-        mounts = get_mounts()
-        remaining = [m for m in mounts if m["id"] != mount_id]
-        if len(remaining) == len(mounts):
-            raise HTTPException(status_code=404, detail="Mount not found")
-        save_mounts(remaining, mounts_path)
+        with _MOUNTS_LOCK:
+            mounts = get_mounts()
+            remaining = [m for m in mounts if m["id"] != mount_id]
+            if len(remaining) == len(mounts):
+                raise HTTPException(status_code=404, detail="Mount not found")
+            save_mounts(remaining, mounts_path)
         indexer.trigger_now(force=False)
         return {"ok": True, "removed": mount_id}
 

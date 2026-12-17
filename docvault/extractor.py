@@ -507,46 +507,47 @@ def _extract_pdf(path: Path, limit: int, file_size: int = 0) -> ExtractResult:
         )
     try:
         started = time.monotonic()
-        reader = pypdf.PdfReader(str(path), strict=False)
-        if reader.is_encrypted:
+        with path.open("rb") as pdf_fh:
+            reader = pypdf.PdfReader(pdf_fh, strict=False)
+            if reader.is_encrypted:
+                try:
+                    reader.decrypt("")
+                except Exception:
+                    return ExtractResult(
+                        title=path.stem,
+                        page_count=0,
+                        extract_status="metadata_only",
+                        extract_note="PDF is password-protected; open externally to view",
+                    )
+            num_pages = len(reader.pages)
+            meta_title = ""
             try:
-                reader.decrypt("")
+                if reader.metadata and reader.metadata.title:
+                    meta_title = str(reader.metadata.title).strip()
             except Exception:
-                return ExtractResult(
-                    title=path.stem,
-                    page_count=0,
-                    extract_status="metadata_only",
-                    extract_note="PDF is password-protected; open externally to view",
-                )
-        num_pages = len(reader.pages)
-        meta_title = ""
-        try:
-            if reader.metadata and reader.metadata.title:
-                meta_title = str(reader.metadata.title).strip()
-        except Exception:
-            pass
-        title = meta_title[:120] if (meta_title and len(meta_title) >= 2) else path.stem
+                pass
+            title = meta_title[:120] if (meta_title and len(meta_title) >= 2) else path.stem
 
-        parts: list[str] = []
-        total = 0
-        max_pages = min(num_pages, 80)
-        extracted_pages = 0
-        timed_out = False
-        for i in range(max_pages):
-            if i > 0 and (time.monotonic() - started) >= PDF_EXTRACT_TIMEOUT_SEC:
-                timed_out = True
-                break
-            try:
-                page_txt = reader.pages[i].extract_text() or ""
-            except Exception:
-                continue
-            extracted_pages = i + 1
-            page_txt = page_txt.strip()
-            if page_txt:
-                parts.append(page_txt)
-                total += len(page_txt)
-                if total >= limit:
+            parts: list[str] = []
+            total = 0
+            max_pages = min(num_pages, 80)
+            extracted_pages = 0
+            timed_out = False
+            for i in range(max_pages):
+                if i > 0 and (time.monotonic() - started) >= PDF_EXTRACT_TIMEOUT_SEC:
+                    timed_out = True
                     break
+                try:
+                    page_txt = reader.pages[i].extract_text() or ""
+                except Exception:
+                    continue
+                extracted_pages = i + 1
+                page_txt = page_txt.strip()
+                if page_txt:
+                    parts.append(page_txt)
+                    total += len(page_txt)
+                    if total >= limit:
+                        break
         text = _clean_text("\n\n".join(parts), limit)
         if not text:
             return ExtractResult(
