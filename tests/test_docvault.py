@@ -1074,6 +1074,25 @@ class TestDocVault(unittest.TestCase):
             self.assertTrue(demo_res["ok"])
             self.assertGreaterEqual(demo_res["indexed_total"], 4)
 
+    def test_skip_chromium_profile_storage_dirs(self) -> None:
+        profile_root = self.docs_dir / "browser_profile" / "Default"
+        for rel in (
+            "Session Storage/000003.log",
+            "Local Storage/000003.log",
+            "EdgeCoupons/coupons_data.db/000004.log",
+            "shared_proto_db/metadata/000003.log",
+            "Extension Rules/000003.log",
+        ):
+            p = profile_root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("leveldb noise", encoding="utf-8")
+
+        db = DocDatabase(self.db_path)
+        db.sync_mounts(self.mounts)
+        res = db.query_documents(mount_id="main_lib", page_size=50)
+        paths = [item["path"].replace("\\", "/") for item in res["items"]]
+        self.assertFalse(any("browser_profile" in p for p in paths), f"unexpected noise indexed: {paths}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
