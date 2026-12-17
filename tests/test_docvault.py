@@ -301,6 +301,16 @@ class TestDocVault(unittest.TestCase):
         ov = client.get("/api/overview")
         self.assertEqual(ov.status_code, 200)
         self.assertEqual(ov.json()["total"], 4)
+        self.assertEqual(ov.headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(ov.headers.get("referrer-policy"), "no-referrer")
+        self.assertEqual(ov.headers.get("x-frame-options"), "SAMEORIGIN")
+
+        # DNS rebinding guard: non-local Host must be blocked even on read-only GET endpoints
+        for read_path in ("/api/overview", "/api/documents"):
+            rebind = client.get(read_path, headers={"Host": "evil.example:8190"})
+            self.assertEqual(rebind.status_code, 403)
+        self.assertEqual(client.get("/api/overview", headers={"Host": "localhost:8190"}).status_code, 200)
+        self.assertEqual(client.get("/api/overview", headers={"Host": "[::1]:8190"}).status_code, 200)
 
         docs = client.get("/api/documents?q=增量同步策略").json()
         self.assertEqual(docs["total"], 1)

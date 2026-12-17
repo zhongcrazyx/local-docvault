@@ -54,15 +54,25 @@ def _is_path_inside_mounts(target_path: str, mounts: list[dict[str, Any]]) -> bo
     return False
 
 
-def _verify_local_write(request: Request) -> None:
-    """Enforce localhost Host/Origin and custom X-DocVault-Request header on mutating endpoints."""
-    raw_host = (request.headers.get("host") or "").strip().lower()
-    if raw_host.startswith("["):
-        host = raw_host.split("]", 1)[0] + "]"
-    else:
-        host = raw_host.split(":")[0]
+def _extract_hostname(raw_host: str) -> str:
+    host = (raw_host or "").strip().lower()
+    if not host:
+        return ""
+    if host.startswith("["):
+        return host.split("]", 1)[0] + "]"
+    return host.split(":", 1)[0]
+
+
+def _verify_local_host(request: Request) -> None:
+    """Enforce loopback Host header on all endpoints to prevent DNS rebinding."""
+    host = _extract_hostname(request.headers.get("host") or "")
     if host and host not in _ALLOWED_HOSTS:
         raise HTTPException(status_code=403, detail="Non-local Host header is forbidden")
+
+
+def _verify_local_write(request: Request) -> None:
+    """Enforce localhost Host/Origin and custom X-DocVault-Request header on mutating endpoints."""
+    _verify_local_host(request)
     origin = request.headers.get("origin") or ""
     if origin:
         m = re.match(r"^https?://(\[[^\]]+\]|[^:/]+)", origin.lower())
@@ -132,6 +142,21 @@ def create_app(
     app.state.db = db
     app.state.indexer = indexer
     app.state.mounts_path = mounts_path
+
+    @app.middleware("http")
+    async def local_security_middleware(request: Request, call_next):
+        host = _extract_hostname(request.headers.get("host") or "")
+        if host and host not in _ALLOWED_HOSTS:
+            return JSONResponse(
+                {"detail": "Non-local Host header is forbidden"},
+                status_code=403,
+                headers={"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"},
+            )
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        return response
 
     if WEB_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
