@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-docvault"
-version = "0.1.0"
+version = "0.2.0"
 description = "Privacy-first local full-text document vault & reader powered by SQLite FTS5 and zero-build web UI"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -78,8 +78,17 @@ Homepage = "https://github.com/zhongcrazyx/local-docvault"
 Repository = "https://github.com/zhongcrazyx/local-docvault"
 Issues = "https://github.com/zhongcrazyx/local-docvault/issues"
 
-[tool.setuptools.packages.find]
-include = ["docvault*"]
+[tool.setuptools]
+packages = ["docvault", "docvault.samples"]
+package-dir = { "docvault.samples" = "examples/sample-docs" }
+include-package-data = false
 
 [tool.setuptools.package-data]
 docvault = ["web/*", "web/**/*"]
+"docvault.samples" = [
+  "finance/expenses-q1.csv",
+  "guides/getting-started.html",
+  "notes/meeting-summary.txt",
+  "research/multilingual-search-notes.md",
+  "work/quarterly-roadmap.md",
+]

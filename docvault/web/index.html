@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>DocVault · Local Document Vault</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -30,6 +31,7 @@
         </svg>
         <input
           id="searchInput"
+          maxlength="1024"
           class="search-input"
           type="search"
           placeholder="Search PDF, Word, Excel, PPT, Markdown body or filename (press / to focus)"
@@ -84,6 +86,10 @@
           </button>
         </section>
 
+        <section class="nav-section" id="savedSection" hidden>
+          <h2 class="nav-heading" data-i18n="savedSearches">Saved searches</h2>
+          <div id="savedSearches" class="nav-list"></div>
+        </section>
         <section class="nav-section">
           <h2 class="nav-heading" data-i18n="categories">Categories</h2>
           <div id="categoryList" class="nav-list"></div>
@@ -107,8 +113,16 @@
 
       <section class="list-pane" aria-label="Document list">
         <div class="list-toolbar">
-          <div class="list-meta" id="listMeta">0 docs</div>
+          <div class="list-meta" id="listMeta" aria-live="polite">0 docs</div>
           <div class="list-controls">
+            <button type="button" class="btn btn-icon" id="btnDates" data-i18n-title="dateFilter" aria-haspopup="dialog">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M8 15h3M14 15h2"/></svg>
+              <span class="sr-only" data-i18n="dateFilter">Filter by date</span>
+            </button>
+            <button type="button" class="btn btn-icon" id="btnSaveSearch" data-i18n-title="saveSearch" aria-haspopup="dialog">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-4-7 4zM9 9h6M12 6v6"/></svg>
+              <span class="sr-only" data-i18n="saveSearch">Save search</span>
+            </button>
             <label class="sr-only" for="sortSelect" data-i18n="sortLabel">Sort by</label>
             <select id="sortSelect" class="select-compact">
               <option value="mtime_desc" data-i18n="sortRecent">Recently Modified</option>
@@ -135,6 +149,10 @@
             <path d="M14 2v6h6M8 13h8M8 17h6"/>
           </svg>
           <h2 data-i18n="emptyHeading">Select a document to start reading</h2>
+          <div class="shortcut-hints">
+            <kbd>/</kbd> <span data-i18n="searchKey">Search</span>
+            <kbd>J</kbd> <kbd>K</kbd> <span data-i18n="browseKey">Browse results</span>
+          </div>
           <p data-i18n="emptyDesc">Supports Markdown rendering, native embedded PDF viewing, multi-sheet Excel previews, PPT slide outlines, and one-click local app launch.</p>
         </div>
 
@@ -191,6 +209,35 @@
     </div>
   </div>
 
+  <dialog id="dateDialog" class="modal-dialog search-dialog" aria-labelledby="dateHeading">
+    <form id="dateForm" class="dialog-inner">
+      <header class="dialog-header"><h2 id="dateHeading" data-i18n="dateFilter">Filter by date</h2></header>
+      <p class="dialog-desc" data-i18n="dateHint"></p>
+      <div class="date-pair">
+        <label><span data-i18n="fromDate">From</span><input id="modifiedFrom" type="date"></label>
+        <label><span data-i18n="toDate">Through</span><input id="modifiedTo" type="date"></label>
+      </div>
+      <p id="dateError" class="form-msg" role="alert"></p>
+      <div class="search-actions">
+        <button type="button" id="clearDates" class="btn btn-subtle" data-i18n="clearDates">Clear dates</button>
+        <button type="button" class="btn btn-subtle" data-close data-i18n="cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" data-i18n="apply">Apply</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="saveDialog" class="modal-dialog search-dialog" aria-labelledby="saveHeading">
+    <form id="saveForm" class="dialog-inner">
+      <header class="dialog-header"><h2 id="saveHeading" data-i18n="saveSearch">Save search</h2></header>
+      <p class="dialog-desc" data-i18n="saveHint"></p>
+      <label><span data-i18n="searchName">Name</span><input id="searchName" type="text" maxlength="80" required autocomplete="off"></label>
+      <p id="saveError" class="form-msg" role="alert"></p>
+      <div class="search-actions">
+        <button type="button" class="btn btn-subtle" data-close data-i18n="cancel">Cancel</button>
+        <button type="submit" id="confirmSave" class="btn btn-primary" data-i18n="saveSearch">Save search</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Mount manager dialog with light-dismiss support -->
   <dialog id="mountsDialog" class="modal-dialog" closedby="any" aria-labelledby="mountsDialogTitle">
     <div class="dialog-inner">
@@ -223,6 +270,6 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <script src="/static/app.js" defer></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

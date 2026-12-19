@@ -28,7 +28,16 @@ jobs:
       - name: Install package with dev extras
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          python -m pip install ".[dev]"
+
+      - name: Verify installed samples and web assets outside the checkout
+        working-directory: ${{ runner.temp }}
+        env:
+          DOCVAULT_DATA_DIR: ${{ runner.temp }}/docvault-demo
+        run: |
+          python -X utf8 -m docvault init-demo
+          python -X utf8 -m docvault doctor
+          python -X utf8 -c "from docvault.config import WEB_DIR; from docvault.db import DocDatabase; assert DocDatabase().query_documents()['total'] == 5; assert all((WEB_DIR / name).is_file() for name in ('index.html', 'app.js', 'search-tools.js', 'styles.css', 'icon.svg'))"
 
       - name: Run unit and desensitization test suite
         run: python -X utf8 -m unittest discover -s tests -v

@@ -22,12 +22,14 @@ from .config import (
     DEFAULT_HOST,
     DEFAULT_PORT,
     MOUNTS_PATH,
+    MountConfigError,
     PROJECT_ROOT,
     ensure_runtime_dirs,
     load_mounts,
     save_mounts,
 )
 from .db import DocDatabase
+from .search import SearchError
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
@@ -71,6 +73,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 def cmd_search(args: argparse.Namespace) -> int:
     """Fast read-only full-text search without starting the web server."""
+    if not 1 <= args.limit <= 100 or not 1 <= args.page <= 2**31 - 1:
+        raise SearchError("Use a positive page number and a limit from 1 to 100")
     if not DB_PATH.is_file():
         print(json.dumps({"ok": False, "error": "docvault.db is not initialized. Run `docvault scan` first."}))
         return 1
@@ -82,15 +86,17 @@ def cmd_search(args: argparse.Namespace) -> int:
         fmt=args.fmt,
         tag=args.tag,
         starred_only=args.starred,
+        modified_from=args.modified_from,
+        modified_to=args.modified_to,
         sort="relevance" if args.query.strip() else "mtime_desc",
-        page=1,
+        page=args.page,
         page_size=args.limit,
     )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
-    print(f"Found {res['total']} document(s) (showing top {len(res['items'])}):")
-    for idx, it in enumerate(res["items"], start=1):
+    print(f"Found {res['total']} document(s) (page {args.page}, showing {len(res['items'])}):")
+    for idx, it in enumerate(res["items"], start=(args.page - 1) * args.limit + 1):
         tags_str = (" [" + ", ".join(f"#{t}" for t in it["tags"]) + "]") if it["tags"] else ""
         sub = f"/{it['subcategory']}" if it["subcategory"] else ""
         print(f"[{idx}] ({it['ext']}) {it['title']}  —  {it['categoryName']}{sub}{tags_str}")
@@ -206,35 +212,21 @@ def cmd_mount(args: argparse.Namespace) -> int:
     return 1
 
 
-def _find_or_create_demo_dir() -> Path:
-    candidates = [
-        PROJECT_ROOT / "examples" / "sample-docs",
-        Path.cwd() / "examples" / "sample-docs",
-    ]
-    for cand in candidates:
-        if cand.is_dir():
-            return cand.resolve()
-
-    # Fallback when installed as a wheel without repo examples/
-    demo_dir = (DATA_DIR / "sample-docs").resolve()
-    (demo_dir / "guides").mkdir(parents=True, exist_ok=True)
-    (demo_dir / "notes").mkdir(parents=True, exist_ok=True)
-    (demo_dir / "guides" / "welcome.md").write_text(
-        "# Welcome to Local DocVault\n\n"
-        "Local DocVault indexes your local folders into SQLite FTS5 without uploading files anywhere.\n",
-        encoding="utf-8",
-    )
-    (demo_dir / "notes" / "search-demo.txt").write_text(
-        "Multilingual search demo: SQLite FTS5 trigram supports English and 中文全文检索.\n",
-        encoding="utf-8",
-    )
-    return demo_dir
+def _demo_dir() -> Path:
+    # Never treat an arbitrary folder in the caller's working directory as a demo.
+    bundled = Path(__file__).resolve().parent / "samples"
+    if bundled.is_dir():
+        return bundled
+    checkout = PROJECT_ROOT / "examples" / "sample-docs"
+    if (PROJECT_ROOT / "pyproject.toml").is_file() and checkout.is_dir():
+        return checkout.resolve()
+    raise MountConfigError("Bundled sample documents not found. Reinstall Local DocVault.")
 
 
 def cmd_init_demo(args: argparse.Namespace) -> int:
     """Mount bundled sample-docs and run initial scan for a 10-second quickstart."""
     ensure_runtime_dirs(DB_PATH.parent)
-    demo_dir = _find_or_create_demo_dir()
+    demo_dir = _demo_dir()
     norm = os.path.normpath(os.path.abspath(str(demo_dir)))
 
     mounts = load_mounts(MOUNTS_PATH)
@@ -245,7 +237,8 @@ def cmd_init_demo(args: argparse.Namespace) -> int:
     if existing is None:
         mounts.append(
             {
-                "id": "demo_samples",
+                "id": "demo_samples" if not any(m["id"] == "demo_samples" for m in mounts)
+                      else f"demo_{uuid.uuid4().hex[:8]}",
                 "name": "Sample Docs",
                 "path": norm,
                 "group": "Demo",
@@ -372,6 +365,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--tag", default="", help="Filter by exact tag name")
     p_search.add_argument("--mount", default="", help="Filter by mount ID")
     p_search.add_argument("--starred", action="store_true", help="Show starred documents only")
+    p_search.add_argument("--modified-from", default="", help="First local modification date (YYYY-MM-DD)")
+    p_search.add_argument("--modified-to", default="", help="Last local modification date (YYYY-MM-DD)")
+    p_search.add_argument("--page", type=int, default=1, help="Result page, starting at 1")
     p_search.add_argument("--limit", type=int, default=10, help="Maximum results to display (default: 10)")
     p_search.add_argument("--json", action="store_true", help="Output JSON response")
     p_search.set_defaults(func=cmd_search)
@@ -439,7 +435,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (MountConfigError, SearchError) as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(exc)}))
+        else:
+            print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

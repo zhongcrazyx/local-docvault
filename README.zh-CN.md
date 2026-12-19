@@ -59,6 +59,16 @@ docvault serve
 
 > 也可直接运行 `docvault init-demo --serve` 一条命令完成示例索引并打开服务。
 
+也可以从 [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) 下载包含五份示例和阅读器的安装包，在下载目录运行 `python -m pip install "local_docvault-0.2.0-py3-none-any.whl[all]"`。
+
+### 如何找回常用文档
+
+1. 按 `/` 聚焦搜索框，在示例库里试试 `trigram`。点日历按钮，按文件修改日期筛选。起止日期都包含当天，按服务所在电脑的本地时间计算，留空一端即可单向筛选。
+2. 点书签按钮，为搜索命名。以后点侧栏中的名称，就会按最新索引从第一页重新查询。名称、关键词、筛选条件和排序保存在当前文档库的 SQLite 数据库中。点 × 删除预设会保留文档。
+3. 打开一篇文档，按 `j` 读下一篇、`k` 读上一篇，支持跨页。输入文字或打开对话框时快捷键暂停。阅读器默认显示相对路径，鼠标悬停可查看完整路径。
+
+每次搜索最多输入 1024 个字符、64 个用空格分隔的不同关键词。命令行分页从第 1 页开始，每页可选 1–100 条。
+
 ---
 
 ## 常用 CLI 命令
@@ -69,6 +79,7 @@ docvault mount add /path/to/private --ai-exclude           # 挂载目录并禁�
 docvault mount list                                         # 查看所有挂载源
 docvault scan                                               # 增量扫描全部启用挂载
 docvault search "关键词" --fmt pdf --limit 20               # 命令行全文搜索
+docvault search "月报" --modified-from 2026-01-01 --modified-to 2026-03-31 --limit 20 --page 2 --json
 docvault doctor                                             # SQLite 与 FTS5 只读体检
 docvault ai-export --scope unsorted                         # 导出待分类批次包与 PROMPT.md
 docvault ai-import --results-dir ./data/ai_batches/results  # 校验、自动备份并导入结果

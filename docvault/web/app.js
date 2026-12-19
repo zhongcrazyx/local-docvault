@@ -1,8 +1,20 @@
+import { filtersFor, installSearchTools } from './search-tools.js';
+
 (() => {
   'use strict';
 
   const I18N = {
     en: {
+      savedSearches: 'Saved searches', saveSearch: 'Save search', searchName: 'Search name',
+      saveHint: 'Keep the query, filters and sort order in this library. Results update as files change.',
+      removeSearch: (name) => 'Remove ' + name,
+      confirmRemove: (name) => 'Remove “' + name + '” from saved searches? Your documents will stay in place.',
+      searchSaved: (name) => 'Saved “' + name + '”', duplicateName: 'Choose a different name. This one is already in use.',
+      nameRequired: 'Enter a name for this search.',
+      dateFilter: 'Date modified', fromDate: 'From', toDate: 'Through', clearDates: 'Clear dates',
+      dateHint: 'Includes both dates in local time. Leave either field blank for an open range.',
+      invalidRange: 'The end date must be on or after the start date.',
+      cancel: 'Cancel', apply: 'Apply', searchKey: 'Search', browseKey: 'Browse results',
       pageTitle: 'DocVault · Local Document Vault',
       brandSub: 'Local Document Vault',
       loading: 'Loading',
@@ -93,6 +105,16 @@
       requestFailed: (s) => `Request failed (${s})`,
     },
     zh: {
+      savedSearches: '已保存的搜索', saveSearch: '保存搜索', searchName: '搜索名称',
+      saveHint: '将关键词、筛选条件和排序保存在当前文档库中。再次打开时会显示最新结果。',
+      removeSearch: (name) => '移除「' + name + '」',
+      confirmRemove: (name) => '移除已保存的搜索「' + name + '」？文档会保留在原处。',
+      searchSaved: (name) => '已保存「' + name + '」', duplicateName: '已有同名搜索，请换一个名称。',
+      nameRequired: '请填写搜索名称。',
+      dateFilter: '修改日期', fromDate: '起始日期', toDate: '截止日期', clearDates: '清除日期',
+      dateHint: '按本地时间筛选，包含起止日期当天。任一端留空表示不限。',
+      invalidRange: '截止日期不能早于起始日期。',
+      cancel: '取消', apply: '应用', searchKey: '搜索', browseKey: '切换文档',
       pageTitle: 'DocVault · 本地文档知识库',
       brandSub: '本地全格式文档库',
       loading: '加载中',
@@ -210,6 +232,8 @@
   const state = {
     overview: null,
     q: '',
+    modifiedFrom: '',
+    modifiedTo: '',
     category: '',
     mountId: '',
     fmt: '',
@@ -250,12 +274,12 @@
    * Sanitize rendered HTML before injecting into DOM via strict DOMParser whitelist rebuild.
    * Ensures cross-browser consistency and enforces safe external link attributes.
    */
-  function safeSetHTML(el, html) {
+  function safeSetHTML(el, html, query) {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     const frag = document.createDocumentFragment();
     function cloneSafe(node) {
       if (node.nodeType === Node.TEXT_NODE) {
-        return document.createTextNode(node.textContent || '');
+        return query ? buildHighlightedFragment(node.textContent, query) : document.createTextNode(node.textContent);
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return null;
       const tag = node.tagName.toLowerCase();
@@ -309,16 +333,25 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
+  let lastQuery;
+  let lastPattern;
+  function highlightPattern(query) {
+    if (query === lastQuery) return lastPattern;
+    const terms = [...new Set(query.trim().split(/\s+/).filter(Boolean))];
+    const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    lastPattern = escaped.length ? new RegExp(`(${escaped.join('|')})`, 'gi') : null;
+    lastQuery = query;
+    return lastPattern;
+  }
+
   function buildHighlightedFragment(text, query) {
     const frag = document.createDocumentFragment();
     if (!text) return frag;
-    const terms = (query || '').trim().split(/\s+/).filter(Boolean);
-    if (!terms.length) {
+    const re = highlightPattern(query);
+    if (!re) {
       frag.appendChild(document.createTextNode(text));
       return frag;
     }
-    const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const re = new RegExp(`(${escaped.join('|')})`, 'gi');
     const parts = text.split(re);
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
@@ -358,7 +391,9 @@
         const j = await res.json();
         if (j && j.detail) detail = j.detail;
       } catch (_) {}
-      throw new Error(detail);
+      const error = new Error(detail);
+      error.status = res.status;
+      throw error;
     }
     return res.json();
   }
@@ -398,7 +433,8 @@
     $('countAll').textContent = String(ov.total);
     $('countStarred').textContent = String(ov.starred);
 
-    const isAll = !state.category && !state.mountId && !state.fmt && !state.tag && !state.starred;
+    const isAll = !state.category && !state.mountId && !state.fmt && !state.tag && !state.starred
+      && !state.modifiedFrom && !state.modifiedTo;
     $('navAll').classList.toggle('active', isAll);
     $('navStarred').classList.toggle('active', state.starred);
 
@@ -491,9 +527,13 @@
   }
 
   function renderActiveFilters() {
+    renderSaved();
+    $('btnDates').classList.toggle('active', !!(state.modifiedFrom || state.modifiedTo));
     const bar = $('activeFilters');
     bar.replaceChildren();
     const pills = [];
+    if (state.modifiedFrom) pills.push({ label: t('fromDate') + ' ' + state.modifiedFrom, clear: () => { state.modifiedFrom = ''; } });
+    if (state.modifiedTo) pills.push({ label: t('toDate') + ' ' + state.modifiedTo, clear: () => { state.modifiedTo = ''; } });
     if (state.starred) pills.push({ label: t('filterStarred'), clear: () => { state.starred = false; } });
     if (state.category && state.overview) {
       const c = state.overview.categories.find((x) => x.id === state.category);
@@ -522,7 +562,10 @@
     }
   }
 
-  async function refreshList() {
+  let listBusy = false;
+  async function refreshList(selectEdge = '') {
+    clearTimeout(searchTimer);
+    listBusy = true;
     const seq = ++listRequestSeq;
     if (listAbortCtrl) listAbortCtrl.abort();
     const controller = new AbortController();
@@ -531,13 +574,7 @@
     renderSidebar();
     renderActiveFilters();
     const params = new URLSearchParams({
-      q: state.q.trim(),
-      category: state.category,
-      mount_id: state.mountId,
-      fmt: state.fmt,
-      tag: state.tag,
-      starred: String(state.starred),
-      sort: state.sort,
+      ...filtersFor(state),
       page: String(state.page),
       page_size: String(state.pageSize),
     });
@@ -546,12 +583,20 @@
       const data = await api(`/api/documents?${params.toString()}`, { signal: controller.signal });
       if (seq !== listRequestSeq) return;
       state.total = data.total;
+      const pages = Math.max(1, Math.ceil(data.total / state.pageSize));
+      if (state.page > pages) {
+        state.page = pages;
+        return refreshList();
+      }
       state.items = data.items;
       $('listMeta').textContent = state.q.trim()
         ? t('listMetaMatches', data.total)
         : t('listMetaTotal', data.total);
       renderDocList();
       renderPagination();
+      if (selectEdge === 'first' || selectEdge === 'last') {
+        selectResult(selectEdge === 'last' ? state.items.length - 1 : 0);
+      }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       if (seq !== listRequestSeq) return;
@@ -560,6 +605,10 @@
       errBox.className = 'reader-empty';
       errBox.textContent = t('loadListFailed', err.message);
       listEl.appendChild(errBox);
+      state.items = [];
+      $('pagination').hidden = true;
+    } finally {
+      if (seq === listRequestSeq) listBusy = false;
     }
   }
 
@@ -658,7 +707,8 @@
     fmtEl.textContent = (doc.ext || doc.fmtGroup).replace('.', '');
     fmtEl.dataset.fmt = doc.fmtGroup;
     $('readerTitle').textContent = doc.title;
-    $('readerPath').textContent = doc.path;
+    $('readerPath').textContent = doc.relPath || doc.filename;
+    $('readerPath').title = doc.path;
     $('readerSubcat').textContent = doc.subcategory || t('noSubcat');
     $('readerStats').textContent = `${formatBytes(doc.size)} · ${t('modifiedAt', formatDate(doc.mtime))}${doc.pageCount ? ` · ${t('pagesUnit', doc.pageCount)}` : ''}`;
 
@@ -752,7 +802,7 @@
     if (doc.previewMode === 'markdown') {
       const div = document.createElement('div');
       div.className = 'prose';
-      safeSetHTML(div, doc.renderedHtml || '');
+      safeSetHTML(div, doc.renderedHtml || '', state.q.trim());
       body.appendChild(div);
       return;
     }
@@ -977,20 +1027,18 @@
 
   /* Event bindings */
   let searchTimer = null;
+  const renderSaved = installSearchTools({ $, state, t, api, showToast, refreshList });
   $('searchInput').addEventListener('input', (e) => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      state.q = e.target.value;
-      state.page = 1;
-      if (state.q.trim() && state.sort === 'mtime_desc') {
-        state.sort = 'relevance';
-        $('sortSelect').value = 'relevance';
-      } else if (!state.q.trim() && state.sort === 'relevance') {
-        state.sort = 'mtime_desc';
-        $('sortSelect').value = 'mtime_desc';
-      }
-      refreshList();
-    }, 180);
+    state.q = e.target.value;
+    state.page = 1;
+    if (state.q.trim() && state.sort === 'mtime_desc') state.sort = 'relevance';
+    if (!state.q.trim() && state.sort === 'relevance') state.sort = 'mtime_desc';
+    $('sortSelect').value = state.sort;
+    listBusy = true;
+    ++listRequestSeq;
+    listAbortCtrl?.abort();
+    searchTimer = setTimeout(refreshList, 180);
   });
 
   $('sortSelect').addEventListener('change', (e) => {
@@ -1000,6 +1048,8 @@
   });
 
   $('navAll').addEventListener('click', () => {
+    state.modifiedFrom = '';
+    state.modifiedTo = '';
     state.category = '';
     state.mountId = '';
     state.fmt = '';
@@ -1149,12 +1199,34 @@
     }
   });
 
-  /* Keyboard shortcut: '/' focuses search input */
+  function selectResult(index) {
+    const doc = state.items[index];
+    if (!doc) return;
+    openDocument(doc.id);
+    const selected = $('docList').querySelector('.selected');
+    selected?.focus({ preventScroll: true });
+    selected?.scrollIntoView({ block: 'nearest' });
+  }
+
   document.addEventListener('keydown', (e) => {
-    const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
-    if (e.key === '/' && tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey
+        || document.querySelector('dialog[open]') || e.target.isContentEditable
+        || e.target.closest('input, textarea, select, [role="textbox"]')) return;
+    if (e.key === '/') {
       e.preventDefault();
       $('searchInput').focus();
+      return;
+    }
+    if (listBusy || !state.items.length || !['j', 'k'].includes(e.key)) return;
+    e.preventDefault();
+    const step = e.key === 'j' ? 1 : -1;
+    const current = state.items.findIndex(doc => doc.id === state.selectedId);
+    const next = current === -1 ? (step > 0 ? 0 : state.items.length - 1) : current + step;
+    if (next >= 0 && next < state.items.length) {
+      selectResult(next);
+    } else if ((step < 0 && state.page > 1) || (step > 0 && state.page * state.pageSize < state.total)) {
+      state.page += step;
+      refreshList(step > 0 ? 'first' : 'last');
     }
   });
 
@@ -1192,5 +1264,8 @@
 
   applyStaticI18n();
   initTheme();
-  loadOverview().then(refreshList);
+  loadOverview().then(() => refreshList()).catch((err) => {
+    $('listMeta').textContent = t('loadListFailed', err.message);
+    showToast(err.message);
+  });
 })();

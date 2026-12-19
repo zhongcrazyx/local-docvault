@@ -300,20 +300,30 @@ def ensure_runtime_dirs(data_dir: Path = DATA_DIR) -> None:
 _MOUNTS_LOCK = threading.RLock()
 
 
+class MountConfigError(ValueError):
+    """Do not fall back to an empty library when existing mount settings cannot be read."""
+
+
 def load_mounts(mounts_path: Path = MOUNTS_PATH) -> list[dict[str, Any]]:
     """Read mount definitions; initializes an empty list on first run."""
     mounts_path = Path(mounts_path)
     mounts_path.parent.mkdir(parents=True, exist_ok=True)
-    if not mounts_path.is_file():
-        save_mounts(DEFAULT_MOUNTS, mounts_path)
-        return [dict(m) for m in DEFAULT_MOUNTS]
-    try:
-        raw = json.loads(mounts_path.read_text(encoding="utf-8-sig"))
-        if isinstance(raw, list):
-            return raw
-    except (OSError, ValueError):
-        pass
-    return [dict(m) for m in DEFAULT_MOUNTS]
+    with _MOUNTS_LOCK:
+        try:
+            raw = json.loads(mounts_path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            save_mounts(DEFAULT_MOUNTS, mounts_path)
+            return [dict(m) for m in DEFAULT_MOUNTS]
+        except (OSError, ValueError) as exc:
+            raise MountConfigError("Cannot read mounts.json. Check permissions and JSON syntax.") from exc
+    if not isinstance(raw, list) or not all(
+        isinstance(m, dict) and all(isinstance(m.get(k), str) and m[k].strip() for k in ("id", "path"))
+        for m in raw
+    ):
+        raise MountConfigError("Expected a list of mounts with an id and path in mounts.json.")
+    if len({m["id"] for m in raw}) != len(raw):
+        raise MountConfigError("Duplicate mount IDs in mounts.json. Give each folder a distinct ID.")
+    return raw
 
 
 def save_mounts(mounts: list[dict[str, Any]], mounts_path: Path = MOUNTS_PATH) -> None:

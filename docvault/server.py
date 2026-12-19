@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from .config import (
     DB_PATH,
     MOUNTS_PATH,
+    MountConfigError,
     WEB_DIR,
     _MOUNTS_LOCK,
     ensure_runtime_dirs,
@@ -28,6 +29,7 @@ from .config import (
 from .db import DocDatabase
 from .extractor import extract_document
 from .indexer import BackgroundIndexer
+from .search import SearchError
 
 _ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 
@@ -96,6 +98,11 @@ def _open_path_in_os(target: str, *, reveal: bool = False) -> None:
     else:
         open_target = os.path.dirname(target) if reveal else target
         subprocess.Popen(["xdg-open", open_target])
+
+
+class SavedSearchBody(BaseModel):
+    name: str
+    filters: dict[str, Any]
 
 
 class DocPatchBody(BaseModel):
@@ -191,6 +198,33 @@ def create_app(
         data["indexer"] = indexer.status()
         return data
 
+    @app.exception_handler(MountConfigError)
+    async def invalid_mounts(request: Request, exc: MountConfigError):
+        return JSONResponse({"detail": str(exc)}, status_code=503)
+
+    @app.exception_handler(SearchError)
+    async def invalid_search(request: Request, exc: SearchError):
+        return JSONResponse({"detail": str(exc)}, status_code=422)
+
+    @app.get("/api/searches")
+    def list_searches():
+        return {"items": db.saved_searches()}
+
+    @app.post("/api/searches", status_code=201)
+    def save_search(body: SavedSearchBody, request: Request):
+        _verify_local_write(request)
+        saved = db.save_search(body.name, body.filters)
+        if saved is None:
+            raise HTTPException(status_code=409, detail="A search with this name already exists")
+        return saved
+
+    @app.delete("/api/searches/{search_id}")
+    def delete_search(search_id: int, request: Request):
+        _verify_local_write(request)
+        if not 1 <= search_id < 2**63 or not db.delete_search(search_id):
+            raise HTTPException(status_code=404, detail="Saved search not found")
+        return {"ok": True}
+
     @app.get("/api/documents")
     def api_documents(
         q: str = Query(default=""),
@@ -199,8 +233,10 @@ def create_app(
         fmt: str = Query(default=""),
         tag: str = Query(default=""),
         starred: bool = Query(default=False),
+        modified_from: str = Query(default=""),
+        modified_to: str = Query(default=""),
         sort: str = Query(default="mtime_desc"),
-        page: int = Query(default=1, ge=1),
+        page: int = Query(default=1, ge=1, le=2**31 - 1),
         page_size: int = Query(default=50, ge=1, le=100),
     ):
         return db.query_documents(
@@ -210,6 +246,8 @@ def create_app(
             fmt=fmt,
             tag=tag,
             starred_only=starred,
+            modified_from=modified_from,
+            modified_to=modified_to,
             sort=sort,
             page=page,
             page_size=page_size,

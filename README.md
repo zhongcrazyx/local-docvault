@@ -90,6 +90,20 @@ docvault serve
 
 You can also run `docvault init-demo --serve` to index the sample docs and start the web UI in a single command.
 
+Prefer a packaged install? Download the wheel from [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) and run `python -m pip install "local_docvault-0.2.0-py3-none-any.whl[all]"` in the download directory. The wheel includes all five sample files and the web reader.
+
+### Find a document again
+
+1. Press `/` to focus search. Try `trigram` in the demo library. Use the calendar button to filter by the file's modification date. Both endpoints include the full day in the server's local time zone. Leave either field blank for an open range.
+2. Click the bookmark button and name the search. The sidebar entry restores the query, filters and sort order on page one using the current index. Names and filters are stored in the library's local SQLite database. The × button removes the preset and keeps your documents.
+3. Click a result, then press `j` for the next document or `k` for the previous one, even across pages. Shortcuts pause when you type or open a dialog. Hover over the relative path in the reader to see the full path.
+
+The CLI accepts the same date range. Pages start at 1 and `--limit` accepts 1–100 results. Each query can contain up to 1,024 characters and 64 distinct whitespace-separated terms.
+
+```bash
+docvault search "report" --modified-from 2026-01-01 --modified-to 2026-03-31 --limit 20 --page 2 --json
+```
+
 ---
 
 ## CLI Reference
@@ -196,10 +210,10 @@ AI features are **100% opt-in**. DocVault never sends any data to external APIs 
 
 ## Roadmap
 
-- [ ] Saved search presets and date-range filters
+- [x] Saved search presets and date-range filters
 - [ ] Optional local OCR plug-in hook for scanned PDFs
 - [ ] Optional MCP server mode for AI coding agents
-- [ ] Keyboard navigation (`j`/`k`) across document list and reader
+- [x] Keyboard navigation (`j`/`k`) across document list and reader
 
 ---
 

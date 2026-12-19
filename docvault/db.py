@@ -24,6 +24,7 @@ from .config import (
     load_categories,
 )
 from .extractor import extract_document
+from .search import modified_bounds, query_terms, validate_preset
 
 
 def _now_iso() -> str:
@@ -46,13 +47,10 @@ def _escape_like(term: str) -> str:
 _WRITE_BATCH_SIZE = 32
 
 
-def _build_snippet(text: str, query: str, radius: int = 80) -> str:
+def _build_snippet(text: str, terms: list[str], radius: int = 80) -> str:
     """Locate the first query match in text and return a plain-text context snippet."""
     if not text:
         return ""
-    terms = [t for t in re.split(r"\s+", query.strip()) if t]
-    if not terms:
-        return text[:180] + ("…" if len(text) > 180 else "")
     lower = text.lower()
     hit_pos = -1
     for t in terms:
@@ -118,6 +116,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
     content='documents',
     content_rowid='id',
     tokenize='trigram'
+);
+
+CREATE TABLE IF NOT EXISTS saved_searches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    filters TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS scan_meta (
@@ -554,6 +558,28 @@ class DocDatabase:
             "lastScanAt": meta.get("last_scan_at", ""),
         }
 
+    def saved_searches(self) -> list[dict[str, Any]]:
+        with closing(self.connect(readonly=True)) as conn:
+            return [
+                {"id": row["id"], "name": row["name"], "filters": json.loads(row["filters"])}
+                for row in conn.execute("SELECT id, name, filters FROM saved_searches ORDER BY id DESC")
+            ]
+
+    def save_search(self, name: str, filters: dict[str, Any]) -> dict[str, Any] | None:
+        name = validate_preset(name, filters)
+        with self._write_lock, closing(self.connect()) as conn, conn:
+            cursor = conn.execute(
+                "INSERT INTO saved_searches(name, filters) VALUES (?, ?) ON CONFLICT(name) DO NOTHING",
+                (name, json.dumps(filters, ensure_ascii=False)),
+            )
+            if not cursor.rowcount:
+                return None
+            return {"id": cursor.lastrowid, "name": name, "filters": filters}
+
+    def delete_search(self, search_id: int) -> bool:
+        with self._write_lock, closing(self.connect()) as conn, conn:
+            return bool(conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,)).rowcount)
+
     def query_documents(
         self,
         *,
@@ -563,6 +589,8 @@ class DocDatabase:
         fmt: str = "",
         tag: str = "",
         starred_only: bool = False,
+        modified_from: str = "",
+        modified_to: str = "",
         sort: str = "mtime_desc",
         page: int = 1,
         page_size: int = 50,
@@ -575,10 +603,16 @@ class DocDatabase:
         where: list[str] = []
         params: list[Any] = []
         join_fts = False
+        lower, upper = modified_bounds(modified_from, modified_to)
+        if lower is not None:
+            where.append("d.mtime >= ?")
+            params.append(lower)
+        if upper is not None:
+            where.append("d.mtime < ?")
+            params.append(upper)
 
-        q_clean = q.strip()
-        if q_clean:
-            terms = [t for t in re.split(r"\s+", q_clean) if t]
+        terms = query_terms(q)
+        if terms:
             # SQLite trigram requires >=3 chars per term: use FTS5 for long terms and escaped LIKE for short terms
             long_terms = [t for t in terms if len(t) >= 3]
             short_terms = [t for t in terms if len(t) < 3]
@@ -649,14 +683,14 @@ class DocDatabase:
                 f"SELECT d.id, d.path, d.mount_id, d.rel_path, d.filename, d.ext, d.fmt_group, "
                 f"d.size, d.mtime, d.title, d.summary, d.page_count, d.extract_status, d.extract_note, "
                 f"d.auto_category, d.manual_category, d.subcategory, d.starred, d.tags_json, "
-                f"{'d.content' if q_clean else 'NULL'} AS match_text "
+                f"{'d.content' if terms else 'NULL'} AS match_text "
                 f"FROM documents d WHERE d.id IN ({placeholders})",
                 page_ids,
             )
             by_id = {}
             for r in rows:
                 eff_cat = r["manual_category"] or r["auto_category"]
-                snippet = _build_snippet(r["match_text"], q_clean) if q_clean else r["summary"]
+                snippet = _build_snippet(r["match_text"], terms) if terms else r["summary"]
                 try:
                     tags = json.loads(r["tags_json"] or "[]")
                 except ValueError:
