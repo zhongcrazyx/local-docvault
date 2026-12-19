@@ -47,6 +47,9 @@ import { filtersFor, installSearchTools } from './search-tools.js';
       addTagPlaceholder: '+ Add tag & Enter',
       pdfEmbed: 'Embedded PDF',
       pdfText: 'Extracted Text',
+      pdfHit: (n) => 'Match on page ' + n,
+      pdfHits: 'Jump to a matching page',
+      pdfAll: 'All pages',
       mountsDialogTitle: 'Manage Mounted Folders (Read-Only)',
       mountsDialogDesc: 'All mounted folders are scanned strictly read-only — original files are never moved or modified. Background sync checks for changes every 90 seconds.',
       addMountHeading: 'Add Folder Mount',
@@ -147,6 +150,9 @@ import { filtersFor, installSearchTools } from './search-tools.js';
       addTagPlaceholder: '+ 添加标签后回车',
       pdfEmbed: 'PDF 原生阅读',
       pdfText: '已提取正文',
+      pdfHit: (n) => '命中第 ' + n + ' 页',
+      pdfHits: '跳转到命中页',
+      pdfAll: '全部页',
       mountsDialogTitle: '管理挂载目录（只读原地索引）',
       mountsDialogDesc: '所有目录均为只读扫描，绝不移动或修改原文件；系统每 90 秒后台自动增量更新变更文档。',
       addMountHeading: '新增挂载目录',
@@ -650,6 +656,13 @@ import { filtersFor, installSearchTools } from './search-tools.js';
       sub.append(leftMeta, rightMeta);
 
       row.append(top, sub);
+      if (doc.matchPages?.length) {
+        const hits = document.createElement('div');
+        hits.className = 'doc-row-sub';
+        hits.textContent = t('pdfHit', doc.matchPages[0]) +
+          (doc.matchPages.length > 1 ? '  +' + (doc.matchPages.length - 1) : '');
+        row.appendChild(hits);
+      }
       if (doc.snippet) {
         const snip = document.createElement('div');
         snip.className = 'doc-row-snippet';
@@ -692,6 +705,8 @@ import { filtersFor, installSearchTools } from './search-tools.js';
     try {
       const doc = await api(`/api/documents/${docId}/preview`, { signal: controller.signal });
       if (seq !== docRequestSeq) return;
+      doc.matchPages = state.items.find(item => item.id === doc.id)?.matchPages || [];
+      doc.hitPage = doc.matchPages[0];
       state.currentDoc = doc;
       renderReader(doc);
       $('readerView').querySelector('.reader-header').hidden = false;
@@ -740,6 +755,11 @@ import { filtersFor, installSearchTools } from './search-tools.js';
     const modeSwitch = $('readerModeSwitch');
     modeSwitch.hidden = doc.previewMode !== 'pdf';
     if (doc.previewMode === 'pdf') {
+      const hits = $('pdfHits');
+      hits.hidden = !doc.matchPages?.length;
+      hits.setAttribute('aria-label', t('pdfHits'));
+      hits.replaceChildren(new Option(t('pdfAll'), '', false, !doc.hitPage), ...(doc.matchPages || []).map(n =>
+        new Option(t('pdfHit', n), String(n), false, n === doc.hitPage)));
       for (const b of modeSwitch.querySelectorAll('.tab-btn')) {
         b.classList.toggle('active', b.dataset.pdfView === state.pdfView);
       }
@@ -794,7 +814,7 @@ import { filtersFor, installSearchTools } from './search-tools.js';
       const frame = document.createElement('iframe');
       frame.className = 'pdf-frame';
       frame.title = doc.title;
-      frame.src = doc.pdfUrl;
+      frame.src = doc.pdfUrl + (doc.hitPage ? '#page=' + doc.hitPage : '');
       body.appendChild(frame);
       return;
     }
@@ -899,7 +919,8 @@ import { filtersFor, installSearchTools } from './search-tools.js';
 
     const pre = document.createElement('div');
     pre.className = 'plain-text';
-    pre.appendChild(buildHighlightedFragment(doc.rawText || t('noTextExtracted'), state.q));
+    const text = doc.hitPage ? doc.rawText.split('\f')[doc.hitPage - 1] : doc.rawText?.replaceAll('\f', '\n\n');
+    pre.appendChild(buildHighlightedFragment(text || t('noTextExtracted'), state.q));
     body.appendChild(pre);
   }
 
@@ -1143,6 +1164,12 @@ import { filtersFor, installSearchTools } from './search-tools.js';
     } catch (err) {
       showToast(err.message);
     }
+  });
+
+  $('pdfHits').addEventListener('change', (e) => {
+    if (!state.currentDoc) return;
+    state.currentDoc.hitPage = Number(e.target.value);
+    renderReaderBody(state.currentDoc);
   });
 
   $('readerModeSwitch').addEventListener('click', (e) => {

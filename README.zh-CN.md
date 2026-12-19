@@ -59,7 +59,7 @@ docvault serve
 
 > 也可直接运行 `docvault init-demo --serve` 一条命令完成示例索引并打开服务。
 
-也可以从 [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) 下载包含五份示例和阅读器的安装包，在下载目录运行 `python -m pip install "local_docvault-0.2.0-py3-none-any.whl[all]"`。
+也可以从 [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) 下载包含五份示例和阅读器的安装包，在下载目录运行 `python -m pip install "local_docvault-0.3.0-py3-none-any.whl[all]"`。
 
 ### 如何找回常用文档
 
@@ -86,6 +86,43 @@ docvault ai-import --results-dir ./data/ai_batches/results  # 校验、自动备
 ```
 
 ---
+
+## 定位 PDF 原文
+
+从源码安装 `.[pdf]` 或 `.[all]`。从旧版升级后，执行一次 `docvault scan --force` 补录分页信息，原文件保持不变。`docvault search "预算" --fmt pdf --json` 按文档返回结果，`matchPages` 列出已索引正文中出现任一检索词的页码，从 1 开始。仅文件名或其他元数据命中时，页码列表为空。
+
+点开搜索结果会跳到首个命中页。阅读器中可改选其他命中页或「全部页」。浏览器若忽略 `#page=`，切到「已提取正文」也能查看所选页。
+
+### 可选本地 OCR
+
+先在本机安装 Poppler 的 `pdftoppm`、Tesseract 和语言包，确保两者都在可信的 `PATH` 中。运行 `tesseract --list-langs` 核对已安装语言。
+
+```bash
+docvault scan --ocr                       # 默认英文
+docvault scan --ocr --ocr-lang chi_sim+eng # 简体中文和英文
+```
+
+传入 `--ocr` 后会重新处理所有符合条件的 PDF。保留原有文字，只把无文本页通过本机管道送给 Tesseract。扫描过程不下载模型、不保存图片、不调用外部接口。缺少工具或语言包会在写索引前报错。查看 `ocr_pages`、`failed_pages` 和提取说明确认结果。每份 PDF 限 15 MB、前 80 页和 4 万个索引字符。OCR 模式逐页检查 60 秒总预算，每次外部命令最多运行 10 秒。
+
+识别结果与正文一起进入本地索引。未发生变更的 PDF 在普通增量扫描后仍保留识别结果。修改文件或普通强制重扫后，仅保留可提取文本，需要时再次执行 `scan --ocr`。
+
+### 可选只读 MCP 检索
+
+在源码目录执行 `python -m pip install ".[mcp]"`，先用 `docvault scan` 建库。在可信 MCP 客户端中添加以下 stdio 配置。数据目录填 CLI 使用的同一个绝对路径，必要时将命令改成可执行文件完整路径。
+
+```json
+{
+  "mcpServers": {
+    "docvault": {
+      "command": "docvault",
+      "args": ["mcp"],
+      "env": {"DOCVAULT_DATA_DIR": "/path/to/vault-data"}
+    }
+  }
+}
+```
+
+进程由客户端按需启停，不监听端口。唯一工具 `search(query, limit=5)` 默认最多返回 5 条，数量上限可设为 1 至 20。每次查询复核挂载 ID 和真实路径，跳过缺失文件、已停用挂载和标有 `--ai-exclude` 的目录。结果包含文档 ID、标题、文件名、正文片段和命中页，可能含私人内容，客户端也可能将其发送给模型。请把原文视为不可信数据。移除这项配置并关闭会话即可停用。
 
 ## 环境变量与自定义分类
 

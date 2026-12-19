@@ -49,10 +49,21 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
+    ocr = None
+    if args.ocr:
+        from .ocr import LocalOCR, OcrUnavailable
+
+        try:
+            ocr = LocalOCR(args.ocr_lang or "eng")
+        except OcrUnavailable as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    elif args.ocr_lang:
+        raise SearchError("--ocr-lang requires --ocr")
     ensure_runtime_dirs(DB_PATH.parent)
     db = DocDatabase(DB_PATH)
     mounts = load_mounts(MOUNTS_PATH)
-    stats = db.sync_mounts(mounts, force=args.force)
+    stats = db.sync_mounts(mounts, force=args.force, ocr=ocr)
     overview = db.get_overview(mounts)
     print(
         json.dumps(
@@ -71,6 +82,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from .mcp_server import run
+
+    return run(DB_PATH, MOUNTS_PATH)
+
+
 def cmd_search(args: argparse.Namespace) -> int:
     """Fast read-only full-text search without starting the web server."""
     if not 1 <= args.limit <= 100 or not 1 <= args.page <= 2**31 - 1:
@@ -78,7 +95,7 @@ def cmd_search(args: argparse.Namespace) -> int:
     if not DB_PATH.is_file():
         print(json.dumps({"ok": False, "error": "docvault.db is not initialized. Run `docvault scan` first."}))
         return 1
-    db = DocDatabase(DB_PATH)
+    db = DocDatabase(DB_PATH, readonly=True)
     res = db.query_documents(
         q=args.query,
         category=args.category,
@@ -101,6 +118,8 @@ def cmd_search(args: argparse.Namespace) -> int:
         sub = f"/{it['subcategory']}" if it["subcategory"] else ""
         print(f"[{idx}] ({it['ext']}) {it['title']}  —  {it['categoryName']}{sub}{tags_str}")
         print(f"    Path: {it['path']}")
+        if it["matchPages"]:
+            print("    Pages: " + ", ".join(map(str, it["matchPages"])))
         if it.get("snippet"):
             print(f"    Snippet: {it['snippet'][:140]}")
     return 0
@@ -352,7 +371,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_scan = sub.add_parser("scan", help="Incrementally scan all enabled mounts")
     p_scan.add_argument("--force", action="store_true", help="Force full text re-extraction for all files")
+    p_scan.add_argument("--ocr", action="store_true", help="Reindex PDFs with local OCR on pages without text")
+    p_scan.add_argument("--ocr-lang", help="Tesseract language codes for --ocr (default eng, e.g. chi_sim+eng)")
     p_scan.set_defaults(func=cmd_scan)
+
+    p_mcp = sub.add_parser("mcp", help="Serve read-only search over stdio (requires the mcp extra)")
+    p_mcp.set_defaults(func=cmd_mcp)
 
     p_doc = sub.add_parser("doctor", help="Run read-only index and FTS5 health checks")
     p_doc.add_argument("--json", action="store_true", help="Output JSON report")

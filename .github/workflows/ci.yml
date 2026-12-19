@@ -30,6 +30,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install ".[dev]"
 
+      - name: Prepare real OCR integration test
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+          python -m pip install Pillow
+          echo "DOCVAULT_TEST_OCR=1" >> "$GITHUB_ENV"
+
       - name: Verify installed samples and web assets outside the checkout
         working-directory: ${{ runner.temp }}
         env:

@@ -5,12 +5,13 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .classifier import classify_document
 from .config import (
@@ -23,7 +24,7 @@ from .config import (
     get_category_map,
     load_categories,
 )
-from .extractor import extract_document
+from .extractor import PageOCR, extract_document
 from .search import modified_bounds, query_terms, validate_preset
 
 
@@ -144,12 +145,14 @@ def _tags_to_text(tags_json: str) -> str:
 class DocDatabase:
     """Thread-safe SQLite WAL + FTS5 trigram store with short-term LIKE fallback."""
 
-    def __init__(self, db_path: Path = DB_PATH, categories_path: Path | None = None):
+    def __init__(self, db_path: Path = DB_PATH, categories_path: Path | None = None, *, readonly: bool = False):
         self.db_path = Path(db_path)
         self.categories_path = categories_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.readonly = readonly
         self._write_lock = threading.RLock()
-        self._init_schema()
+        if not readonly:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self._init_schema()
 
     def _categories(self) -> list[dict[str, Any]]:
         if self.categories_path is not None:
@@ -160,6 +163,7 @@ class DocDatabase:
         return load_categories()
 
     def connect(self, readonly: bool = False) -> sqlite3.Connection:
+        readonly = readonly or self.readonly
         if readonly:
             uri = self.db_path.resolve().as_uri() + "?mode=ro"
             conn = sqlite3.connect(uri, uri=True, timeout=15.0, check_same_thread=False)
@@ -226,6 +230,7 @@ class DocDatabase:
         mounts: list[dict[str, Any]],
         *,
         force: bool = False,
+        ocr: PageOCR | None = None,
         progress_cb=None,
     ) -> dict[str, Any]:
         """Incrementally sync enabled mounts without overwriting manual categories, stars, or tags."""
@@ -239,6 +244,8 @@ class DocDatabase:
             "errors": 0,
             "elapsed_sec": 0.0,
         }
+        if ocr:
+            stats.update(ocr_pages=0, failed_pages=0)
         enabled_mounts = [m for m in mounts if m.get("enabled", True)]
         incomplete_mounts: set[str] = set()
         categories = self._categories()
@@ -266,16 +273,14 @@ class DocDatabase:
                 if low in SKIP_DIR_NAMES or dname.startswith(".") or low.startswith(SKIP_DIR_PREFIXES):
                     return True
                 full_d = os.path.join(dp_root, dname)
-                if os.path.islink(full_d):
+                try:
+                    info = os.lstat(full_d)
+                except OSError as exc:
+                    mark_incomplete(exc)
                     return True
-                is_junc = getattr(os.path, "isjunction", None)
-                if callable(is_junc):
-                    try:
-                        if is_junc(full_d):
-                            return True
-                    except OSError:
-                        return True
-                return False
+                return stat.S_ISLNK(info.st_mode) or (
+                    os.name == "nt" and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+                )
 
             for dp, dns, fns in os.walk(mount_root, onerror=mark_incomplete):
                 dns[:] = [d for d in dns if not _skip_dir(dp, d)]
@@ -290,7 +295,9 @@ class DocDatabase:
                     if pkey in disk_files:
                         continue
                     try:
-                        st = os.stat(full_path)
+                        st = os.lstat(full_path)
+                        if not stat.S_ISREG(st.st_mode):
+                            continue
                     except FileNotFoundError:
                         continue
                     except OSError:
@@ -326,6 +333,7 @@ class DocDatabase:
             old = existing.get(pkey)
             if (
                 not force
+                and not (ocr and full_path.lower().endswith(".pdf"))
                 and old is not None
                 and old["mount_id"] == mount_id
                 and old["size"] == size
@@ -377,7 +385,12 @@ class DocDatabase:
                     mount_root,
                     categories=categories,
                 )
-                ext_res = extract_document(full_path, for_preview=False)
+                if ocr and ext == ".pdf":
+                    ext_res = extract_document(full_path, ocr=ocr)
+                    stats["ocr_pages"] += ext_res.structured.get("ocr_pages", 0)
+                    stats["failed_pages"] += ext_res.structured.get("failed_pages", 0)
+                else:
+                    ext_res = extract_document(full_path, for_preview=False)
                 if ext_res.extract_status == "error":
                     stats["errors"] += 1
 
@@ -594,6 +607,7 @@ class DocDatabase:
         sort: str = "mtime_desc",
         page: int = 1,
         page_size: int = 50,
+        visible: Callable[[str, str], bool] | None = None,
     ) -> dict[str, Any]:
         page = max(1, page)
         page_size = max(1, min(100, page_size))
@@ -603,6 +617,8 @@ class DocDatabase:
         where: list[str] = []
         params: list[Any] = []
         join_fts = False
+        if visible is not None:
+            where.append("is_visible(d.mount_id, d.path)")
         lower, upper = modified_bounds(modified_from, modified_to)
         if lower is not None:
             where.append("d.mtime >= ?")
@@ -665,6 +681,8 @@ class DocDatabase:
 
         with closing(self.connect(readonly=True)) as conn:
             # Keep counts, page IDs and snippets on the same read snapshot.
+            if visible is not None:
+                conn.create_function("is_visible", 2, visible)
             conn.execute("BEGIN")
             total = conn.execute(
                 f"SELECT COUNT(*) {from_clause}{where_sql}", params
@@ -690,7 +708,19 @@ class DocDatabase:
             by_id = {}
             for r in rows:
                 eff_cat = r["manual_category"] or r["auto_category"]
-                snippet = _build_snippet(r["match_text"], terms) if terms else r["summary"]
+                body = r["match_text"]
+                match_pages = []
+                if body and r["ext"] == ".pdf" and ("\f" in body or r["page_count"] == 1):
+                    # A pre-0.3 multi-page index has no boundaries. Never guess.
+                    pages = body.split("\f")
+                    needles = [term.lower() for term in terms]
+                    for number, page_text in enumerate(pages, 1):
+                        folded = page_text.lower()
+                        if any(needle in folded for needle in needles):
+                            match_pages.append(number)
+                    if match_pages:
+                        body = pages[match_pages[0] - 1]
+                snippet = _build_snippet(body, terms) if terms else r["summary"]
                 try:
                     tags = json.loads(r["tags_json"] or "[]")
                 except ValueError:
@@ -708,6 +738,7 @@ class DocDatabase:
                     "mtime": r["mtime"],
                     "title": r["title"] or r["filename"],
                     "snippet": snippet,
+                    "matchPages": match_pages,
                     "pageCount": r["page_count"],
                     "extractStatus": r["extract_status"],
                     "extractNote": r["extract_note"],

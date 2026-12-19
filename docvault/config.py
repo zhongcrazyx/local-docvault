@@ -304,14 +304,17 @@ class MountConfigError(ValueError):
     """Do not fall back to an empty library when existing mount settings cannot be read."""
 
 
-def load_mounts(mounts_path: Path = MOUNTS_PATH) -> list[dict[str, Any]]:
+def load_mounts(mounts_path: Path = MOUNTS_PATH, *, readonly: bool = False) -> list[dict[str, Any]]:
     """Read mount definitions; initializes an empty list on first run."""
     mounts_path = Path(mounts_path)
-    mounts_path.parent.mkdir(parents=True, exist_ok=True)
+    if not readonly:
+        mounts_path.parent.mkdir(parents=True, exist_ok=True)
     with _MOUNTS_LOCK:
         try:
             raw = json.loads(mounts_path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
+            if readonly:
+                return []
             save_mounts(DEFAULT_MOUNTS, mounts_path)
             return [dict(m) for m in DEFAULT_MOUNTS]
         except (OSError, ValueError) as exc:

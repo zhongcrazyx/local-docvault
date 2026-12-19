@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Local DocVault is currently in pre-1.0 development (`0.1.x`). Security fixes are applied to the `main` branch and released in the next patch version.
+Local DocVault is currently in pre-1.0 development. Security fixes are applied to the `main` branch and released in the next patch version.
 
 ## Security Design Overview
 
@@ -16,6 +16,8 @@ Local DocVault indexes local user documents (which may originate from untrusted 
   - Markdown HTML rendering is sanitized client-side via `safeSetHTML()`.
 - **Extractor Resource Bounds**: 50 MB max file extraction, 15 MB max PDF text extraction with timeout, 32 MB max ZIP entry decompression limit to mitigate zip bombs.
 - **AI Privacy Controls**: Optional AI features are strictly opt-in and respect per-mount `ai_exclude: true` settings.
+
+The optional stdio MCP search exposes filenames, titles and snippets to the launching client. Use trusted clients and mark sensitive mounts with `--ai-exclude`. The optional `scan --ocr` runs local Poppler and Tesseract executables from `PATH`. Use trusted, updated binaries and protect the data directory like the source documents.
 
 ## Reporting a Vulnerability
 

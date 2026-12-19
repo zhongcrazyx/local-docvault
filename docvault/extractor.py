@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .config import (
     MAX_EXTRACT_FILE_BYTES,
@@ -484,7 +484,10 @@ def _extract_pptx(path: Path, limit: int, include_structured: bool = False) -> E
     )
 
 
-def _extract_pdf(path: Path, limit: int, file_size: int = 0) -> ExtractResult:
+PageOCR = Callable[[Path, int, float], str]
+
+
+def _extract_pdf(path: Path, limit: int, file_size: int = 0, ocr: PageOCR | None = None) -> ExtractResult:
     """Extract selectable PDF text using pypdf with size cap and timeout fallback."""
     if file_size > MAX_PDF_EXTRACT_BYTES:
         mb = round(file_size / (1024 * 1024), 1)
@@ -531,42 +534,53 @@ def _extract_pdf(path: Path, limit: int, file_size: int = 0) -> ExtractResult:
             parts: list[str] = []
             total = 0
             max_pages = min(num_pages, 80)
-            extracted_pages = 0
-            timed_out = False
+            deadline = started + (60 if ocr else PDF_EXTRACT_TIMEOUT_SEC)
+            failed = recognized = 0
+            truncated = False
             for i in range(max_pages):
-                if i > 0 and (time.monotonic() - started) >= PDF_EXTRACT_TIMEOUT_SEC:
-                    timed_out = True
+                remaining = limit - total - int(i > 0)
+                if remaining <= 0 or (i and time.monotonic() >= deadline):
                     break
                 try:
                     page_txt = reader.pages[i].extract_text() or ""
                 except Exception:
-                    continue
-                extracted_pages = i + 1
-                page_txt = page_txt.strip()
-                if page_txt:
-                    parts.append(page_txt)
-                    total += len(page_txt)
-                    if total >= limit:
-                        break
-        text = _clean_text("\n\n".join(parts), limit)
+                    page_txt = ""
+                    if not ocr:
+                        failed += 1
+                if ocr and not page_txt.strip():
+                    try:
+                        page_txt = ocr(path, i + 1, deadline)
+                        recognized += int(bool(page_txt.strip()))
+                    except OSError:
+                        failed += 1
+                # Clean first so only real page breaks can introduce a form feed.
+                cleaned = _clean_text(page_txt, remaining + 1)
+                truncated = len(cleaned) > remaining
+                parts.append(cleaned[:remaining])
+                total += len(parts[-1]) + int(i > 0)
+        text = "\f".join(parts) if any(parts) else ""
+        if text and num_pages > 1 and len(parts) == 1:
+            # A long first page alone can exhaust the budget. Mark its end
+            # so readers can distinguish it from a legacy unpaginated index.
+            text = text[:limit - 1] + "\f"
+        partial = truncated or len(parts) < num_pages or failed > 0
+        notes = []
         if not text:
-            return ExtractResult(
-                title=title,
-                text="",
-                summary="",
-                page_count=num_pages,
-                extract_status="metadata_only",
-                extract_note=f"{num_pages} pages, likely scanned/image-only PDF (native embedded preview available)",
-            )
-        partial = num_pages > max_pages or timed_out
-        note = f"Extracted first {extracted_pages}/{num_pages} pages" if partial else ""
+            notes.append("No text found" if ocr else "No selectable text. Try docvault scan --ocr")
+        if partial:
+            notes.append(f"Partial extraction ({len(parts)}/{num_pages} pages visited)")
+        if recognized:
+            notes.append(f"Local OCR: {recognized} pages")
+        if failed:
+            notes.append(f"Failed pages: {failed}")
         return ExtractResult(
             title=title,
             text=text,
             summary=_make_summary(text),
             page_count=num_pages,
-            extract_status="partial" if partial else "ok",
-            extract_note=note,
+            extract_status="metadata_only" if not text else "partial" if partial else "ok",
+            extract_note=". ".join(notes),
+            structured={"ocr_pages": recognized, "failed_pages": failed},
         )
     except Exception as exc:
         return ExtractResult(
@@ -900,6 +914,7 @@ def extract_document(
     path: Path | str,
     *,
     for_preview: bool = False,
+    ocr: PageOCR | None = None,
 ) -> ExtractResult:
     """Safely extract title, text, summary, and optional structured preview by file extension."""
     p = Path(path)
@@ -933,7 +948,7 @@ def extract_document(
         if ext == ".pptx":
             return _extract_pptx(p, limit, include_structured=for_preview)
         if ext == ".pdf":
-            return _extract_pdf(p, limit, file_size=size)
+            return _extract_pdf(p, limit, file_size=size, ocr=ocr)
         if ext == ".epub":
             return _extract_epub(p, limit)
         if ext == ".doc":

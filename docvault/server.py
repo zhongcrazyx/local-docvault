@@ -279,7 +279,7 @@ def create_app(
         if fmt == "pdf":
             payload["previewMode"] = "pdf"
             payload["pdfUrl"] = f"/api/documents/{doc_id}/raw"
-            payload["rawText"] = doc["content"][:16000]
+            payload["rawText"] = doc["content"]  # Bounded at index time, including late hits.
             return payload
 
         ext_res = extract_document(doc["path"], for_preview=True)

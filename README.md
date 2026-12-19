@@ -90,7 +90,7 @@ docvault serve
 
 You can also run `docvault init-demo --serve` to index the sample docs and start the web UI in a single command.
 
-Prefer a packaged install? Download the wheel from [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) and run `python -m pip install "local_docvault-0.2.0-py3-none-any.whl[all]"` in the download directory. The wheel includes all five sample files and the web reader.
+Prefer a packaged install? Download the wheel from [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) and run `python -m pip install "local_docvault-0.3.0-py3-none-any.whl[all]"` in the download directory. The wheel includes all five sample files and the web reader.
 
 ### Find a document again
 
@@ -106,6 +106,43 @@ docvault search "report" --modified-from 2026-01-01 --modified-to 2026-03-31 --l
 
 ---
 
+## Find a passage in a PDF
+
+Install `.[pdf]` or `.[all]` from the checkout. For a library indexed before 0.3, run `docvault scan --force` once to add page boundaries. Original PDFs stay untouched. `docvault search "budget" --fmt pdf --json` returns one result per document. `matchPages` contains the one-based pages matching any query term in the indexed body. A match only in the filename or other metadata has no page number.
+
+Open a result to jump to its first matching page. Pick another hit or **All pages** in the reader. If the browser ignores `#page=`, switch to **Extracted Text** to read the selected page.
+
+### Optional local OCR
+
+For image-only pages, install Poppler (`pdftoppm`) and Tesseract with your language files on the local machine. Put both executables on a trusted `PATH`. Check languages with `tesseract --list-langs`.
+
+```bash
+docvault scan --ocr                       # English
+docvault scan --ocr --ocr-lang chi_sim+eng
+```
+
+Only these explicit scans run OCR. They revisit all eligible PDFs, keeping selectable text and sending blank pages to Tesseract through a local pipe. No downloads, image files or external API calls are needed during scanning. Missing tools or languages stop the command before indexing. Check `ocr_pages`, `failed_pages` and the extraction note for partial results. Limits per PDF are 15 MB, 80 pages and 40,000 indexed characters. OCR mode checks a 60-second budget between pages and caps each subprocess at 10 seconds.
+
+OCR text is searchable like other indexed content. Incremental scans keep it until the PDF changes. A regular forced scan replaces it with selectable text only. Rerun `scan --ocr` after changes.
+
+### Optional read-only MCP search
+
+Install `python -m pip install ".[mcp]"` from the checkout and run `docvault scan` first. Give a trusted MCP client a stdio server entry like this, using the **same absolute data directory** as your CLI. Use the full executable path if needed.
+
+```json
+{
+  "mcpServers": {
+    "docvault": {
+      "command": "docvault",
+      "args": ["mcp"],
+      "env": {"DOCVAULT_DATA_DIR": "/path/to/vault-data"}
+    }
+  }
+}
+```
+
+The client starts and stops the process. It opens no port. The only tool, `search(query, limit=5)`, accepts 1–20 results. Each call checks current mount IDs and resolved paths, skipping missing files, disabled mounts and folders marked `--ai-exclude`. It returns IDs, titles, filenames, snippets and matching pages. These may reveal private content and the client may forward them to a model. Treat document text as untrusted. To disconnect, remove the entry and close its session.
+
 ## CLI Reference
 
 Pure CLI commands (`scan`, `search`, `doctor`, `mount`, `init-demo`, `ai-export`, `ai-import`) lazy-load `uvicorn`/`fastapi` so they remain fast and lightweight even without starting the web server.
@@ -117,7 +154,8 @@ Pure CLI commands (`scan`, `search`, `doctor`, `mount`, `init-demo`, `ai-export`
 | `docvault mount list [--json]` | List all configured read-only folder mounts |
 | `docvault mount add <path> [--name NAME] [--ai-exclude] [--scan]` | Mount a local folder (strictly read-only) |
 | `docvault mount remove <mount_id>` | Remove a mount from config (never touches files on disk) |
-| `docvault scan [--force]` | Incrementally scan enabled mounts (`--force` re-extracts all) |
+| `docvault scan [--force] [--ocr] [--ocr-lang eng]` | Incrementally scan enabled mounts (`--force` re-extracts all) |
+| `docvault mcp` | Offer read-only search over stdio with the optional `mcp` extra |
 | `docvault search [query] [--category ID] [--fmt FMT] [--tag TAG] [--starred] [--json]` | Instant full-text CLI search |
 | `docvault doctor [--json]` | Run SQLite `PRAGMA quick_check`, FTS5 sync check, and mount audit |
 | `docvault backfill-legacy [--force]` | Re-extract text for legacy `.doc` / `.xls` / `.ppt` files |
@@ -211,8 +249,8 @@ AI features are **100% opt-in**. DocVault never sends any data to external APIs 
 ## Roadmap
 
 - [x] Saved search presets and date-range filters
-- [ ] Optional local OCR plug-in hook for scanned PDFs
-- [ ] Optional MCP server mode for AI coding agents
+- [x] Local OCR for scanned PDFs and navigation to matching pages
+- [x] Optional read-only MCP search over stdio
 - [x] Keyboard navigation (`j`/`k`) across document list and reader
 
 ---
