@@ -595,6 +595,8 @@ import { filtersFor, installSearchTools } from './search-tools.js';
         return refreshList();
       }
       state.items = data.items;
+      const current = state.currentDoc;
+      if (current?.previewMode === 'pdf' && syncMatchPages(current)) renderReader(current);
       $('listMeta').textContent = state.q.trim()
         ? t('listMetaMatches', data.total)
         : t('listMetaTotal', data.total);
@@ -684,6 +686,15 @@ import { filtersFor, installSearchTools } from './search-tools.js';
     $('btnNextPage').disabled = state.page >= totalPages;
   }
 
+  function syncMatchPages(doc) {
+    const pages = state.items.find(item => item.id === doc.id)?.matchPages || [];
+    if (doc.matchQuery === state.q && doc.matchPages?.join() === pages.join()) return false;
+    doc.matchQuery = state.q;
+    doc.matchPages = pages;
+    doc.hitPage = pages[0];
+    return true;
+  }
+
   async function openDocument(docId) {
     const seq = ++docRequestSeq;
     if (docAbortCtrl) docAbortCtrl.abort();
@@ -705,8 +716,7 @@ import { filtersFor, installSearchTools } from './search-tools.js';
     try {
       const doc = await api(`/api/documents/${docId}/preview`, { signal: controller.signal });
       if (seq !== docRequestSeq) return;
-      doc.matchPages = state.items.find(item => item.id === doc.id)?.matchPages || [];
-      doc.hitPage = doc.matchPages[0];
+      syncMatchPages(doc);
       state.currentDoc = doc;
       renderReader(doc);
       $('readerView').querySelector('.reader-header').hidden = false;
