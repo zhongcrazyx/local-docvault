@@ -763,6 +763,22 @@ class TestDocVault(unittest.TestCase):
         with closing(db.connect()) as check:
             check.execute("INSERT INTO documents_fts(documents_fts, rank) VALUES ('integrity-check', 1)")
 
+    def test_large_search_page_keeps_late_snippets_and_stable_ties(self) -> None:
+        db = DocDatabase(self.db_path)
+        with closing(db.connect()) as conn:
+            conn.executemany(
+                "INSERT INTO documents (path, path_key, mount_id, rel_path, filename, ext, fmt_group, content) "
+                "VALUES (?, ?, 'sample', ?, 'same.md', '.md', 'text', ?)",
+                [(str(i), str(i), str(i), "x" * 50000 + " zz") for i in range(12)],
+            )
+            conn.commit()
+        first = db.query_documents(q="zz", sort="size_desc", page_size=6)
+        second = db.query_documents(q="zz", sort="size_desc", page_size=6, page=2)
+        self.assertEqual(first["total"], 12)
+        docs = first["items"] + second["items"]
+        self.assertEqual([doc["id"] for doc in docs], list(range(12, 0, -1)))
+        self.assertTrue(all("zz" in doc["snippet"] and len(doc["snippet"]) < 200 for doc in docs))
+
     def test_mixed_search_like_escape_exact_tag_and_readonly_reads(self) -> None:
         (self.docs_dir / "work" / "percent_test.md").write_text(
             "# Percent Test\n\nTarget SLA reached 100% reliability.\n",

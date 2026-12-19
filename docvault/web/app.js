@@ -628,7 +628,11 @@
     const controller = new AbortController();
     docAbortCtrl = controller;
 
+    if (state.selectedId !== docId) $('tagAddInput').value = '';
     state.selectedId = docId;
+    state.currentDoc = null;
+    $('readerView').querySelector('.reader-header').hidden = true;
+    $('readerModeSwitch').hidden = true;
     state.pdfView = 'embed';
     state.activeSheetIdx = 0;
     renderDocList();
@@ -641,6 +645,7 @@
       if (seq !== docRequestSeq) return;
       state.currentDoc = doc;
       renderReader(doc);
+      $('readerView').querySelector('.reader-header').hidden = false;
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       if (seq !== docRequestSeq) return;
@@ -706,14 +711,16 @@
       del.textContent = '×';
       del.title = t('removeTagTitle', tg);
       del.addEventListener('click', async () => {
+        if (state.currentDoc !== doc) return;
         const next = (doc.tags || []).filter((x) => x !== tg);
         const updated = await api(`/api/documents/${doc.id}`, {
           method: 'PATCH',
           body: JSON.stringify({ tags: next }),
         });
+        loadOverview();
+        if (state.currentDoc !== doc) return;
         doc.tags = updated.tags;
         renderReaderTags(doc);
-        loadOverview();
       });
       pill.append(txt, del);
       box.appendChild(pill);
@@ -1021,47 +1028,52 @@
   });
 
   $('btnStarDoc').addEventListener('click', async () => {
-    if (!state.currentDoc) return;
-    const next = !state.currentDoc.starred;
-    const updated = await api(`/api/documents/${state.currentDoc.id}`, {
+    const doc = state.currentDoc;
+    if (!doc) return;
+    const next = !doc.starred;
+    const updated = await api(`/api/documents/${doc.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ starred: next }),
     });
-    state.currentDoc.starred = updated.starred;
-    $('btnStarDoc').classList.toggle('starred', updated.starred);
     loadOverview();
+    if (state.currentDoc !== doc) return;
+    doc.starred = updated.starred;
+    $('btnStarDoc').classList.toggle('starred', updated.starred);
     showToast(updated.starred ? t('toastStarAdded') : t('toastStarRemoved'));
   });
 
   $('readerCategorySelect').addEventListener('change', async (e) => {
-    if (!state.currentDoc) return;
+    const doc = state.currentDoc;
+    if (!doc) return;
     const catId = e.target.value;
-    const updated = await api(`/api/documents/${state.currentDoc.id}`, {
+    const updated = await api(`/api/documents/${doc.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ category: catId }),
     });
-    state.currentDoc.category = updated.category;
-    state.currentDoc.categoryName = updated.categoryName;
+    doc.category = updated.category;
+    doc.categoryName = updated.categoryName;
     await loadOverview();
     await refreshList();
-    showToast(t('toastCategoryUpdated', updated.categoryName));
+    if (state.currentDoc === doc) showToast(t('toastCategoryUpdated', updated.categoryName));
   });
 
   $('tagAddForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!state.currentDoc) return;
+    const doc = state.currentDoc;
+    if (!doc) return;
     const input = $('tagAddInput');
     const val = input.value.trim();
     if (!val) return;
-    const next = [...(state.currentDoc.tags || []), val];
-    const updated = await api(`/api/documents/${state.currentDoc.id}`, {
+    const next = [...(doc.tags || []), val];
+    const updated = await api(`/api/documents/${doc.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ tags: next }),
     });
-    state.currentDoc.tags = updated.tags;
-    input.value = '';
-    renderReaderTags(state.currentDoc);
     loadOverview();
+    if (state.currentDoc !== doc) return;
+    doc.tags = updated.tags;
+    if (input.value.trim() === val) input.value = '';
+    renderReaderTags(doc);
   });
 
   $('btnOpenExternal').addEventListener('click', async () => {

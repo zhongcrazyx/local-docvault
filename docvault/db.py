@@ -620,39 +620,48 @@ class DocDatabase:
         order_map = {
             "mtime_desc": "d.mtime DESC, d.id DESC",
             "mtime_asc": "d.mtime ASC, d.id ASC",
-            "name_asc": "d.filename COLLATE NOCASE ASC",
-            "size_desc": "d.size DESC",
+            "name_asc": "d.filename COLLATE NOCASE ASC, d.id ASC",
+            "size_desc": "d.size DESC, d.id DESC",
         }
         order_sql = (
-            "bm25(documents_fts), d.mtime DESC"
+            "bm25(documents_fts), d.mtime DESC, d.id DESC"
             if (join_fts and sort == "relevance")
             else order_map.get(sort, "d.mtime DESC, d.id DESC")
         )
 
         with closing(self.connect(readonly=True)) as conn:
+            # Keep counts, page IDs and snippets on the same read snapshot.
+            conn.execute("BEGIN")
             total = conn.execute(
                 f"SELECT COUNT(*) {from_clause}{where_sql}", params
             ).fetchone()[0]
 
+            # Sort IDs only. Never carry full document bodies through the sorter.
+            page_ids = [row[0] for row in conn.execute(
+                f"SELECT d.id {from_clause}{where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?",
+                [*params, page_size, offset],
+            )]
+            if not page_ids:
+                return {"total": total, "page": page, "pageSize": page_size, "items": []}
+
+            placeholders = ",".join("?" for _ in page_ids)
             rows = conn.execute(
                 f"SELECT d.id, d.path, d.mount_id, d.rel_path, d.filename, d.ext, d.fmt_group, "
                 f"d.size, d.mtime, d.title, d.summary, d.page_count, d.extract_status, d.extract_note, "
                 f"d.auto_category, d.manual_category, d.subcategory, d.starred, d.tags_json, "
-                f"{'d.content' if q_clean else 'substr(d.content, 1, 1)'} AS match_text "
-                f"{from_clause}{where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?",
-                [*params, page_size, offset],
-            ).fetchall()
-
-        items = []
-        for r in rows:
-            eff_cat = r["manual_category"] or r["auto_category"]
-            snippet = _build_snippet(r["match_text"], q_clean) if q_clean else r["summary"]
-            try:
-                tags = json.loads(r["tags_json"] or "[]")
-            except ValueError:
-                tags = []
-            items.append(
-                {
+                f"{'d.content' if q_clean else 'NULL'} AS match_text "
+                f"FROM documents d WHERE d.id IN ({placeholders})",
+                page_ids,
+            )
+            by_id = {}
+            for r in rows:
+                eff_cat = r["manual_category"] or r["auto_category"]
+                snippet = _build_snippet(r["match_text"], q_clean) if q_clean else r["summary"]
+                try:
+                    tags = json.loads(r["tags_json"] or "[]")
+                except ValueError:
+                    tags = []
+                by_id[r["id"]] = {
                     "id": r["id"],
                     "path": r["path"],
                     "mountId": r["mount_id"],
@@ -675,7 +684,7 @@ class DocDatabase:
                     "starred": bool(r["starred"]),
                     "tags": tags,
                 }
-            )
+        items = [by_id[doc_id] for doc_id in page_ids]
         return {
             "total": total,
             "page": page,
