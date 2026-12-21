@@ -8,6 +8,7 @@ import sqlite3
 import stat
 import threading
 import time
+from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ from .config import (
     load_categories,
 )
 from .extractor import PageOCR, extract_document
-from .search import modified_bounds, query_terms, validate_preset
+from .search import SearchError, modified_bounds, query_terms, validate_preset
 
 
 def _now_iso() -> str:
@@ -593,27 +594,79 @@ class DocDatabase:
         with self._write_lock, closing(self.connect()) as conn, conn:
             return bool(conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,)).rowcount)
 
-    def query_documents(
-        self,
-        *,
-        q: str = "",
-        category: str = "",
-        mount_id: str = "",
-        fmt: str = "",
-        tag: str = "",
-        starred_only: bool = False,
-        modified_from: str = "",
-        modified_to: str = "",
-        sort: str = "mtime_desc",
-        page: int = 1,
-        page_size: int = 50,
+    def extract_excerpt(
+        self, doc_id: int, *, page: int | None = None, offset: int = 0, max_chars: int = 4000,
+        visible: Callable[[str, str], bool] | None = None,
+    ) -> dict[str, Any] | None:
+        if (page is not None and page < 1) or offset < 0 or not 1 <= max_chars <= 16000:
+            raise SearchError("Use page >= 1, offset >= 0 and max_chars from 1 to 16000")
+        if not 1 <= doc_id < 2**63:
+            return None
+        with closing(self.connect(readonly=True)) as conn:
+            row = conn.execute(
+                "SELECT id, mount_id, path, title, filename, fmt_group, page_count, "
+                "content, extract_status, extract_note FROM documents WHERE id = ?", (doc_id,),
+            ).fetchone()
+        if row is None or (visible is not None and not visible(row["mount_id"], row["path"])):
+            return None
+        text = row["content"] or ""
+        available = text.count("\f") + 1
+        # A legacy multi-page PDF may have no indexed page boundaries.
+        if available == 1 and row["fmt_group"] == "pdf" and row["page_count"] != 1:
+            available = 0
+        if page is not None:
+            if page > available:
+                raise SearchError("Page outside indexed range")
+            text = text.split("\f")[page - 1]
+        end = offset + max_chars
+        return {
+            "id": row["id"], "title": row["title"] or row["filename"],
+            "filename": row["filename"], "fmtGroup": row["fmt_group"],
+            "pageCount": row["page_count"], "availablePages": available, "page": page,
+            "offset": offset, "totalChars": len(text), "truncated": end < len(text),
+            "text": text[offset:end], "extractStatus": row["extract_status"],
+            "extractNote": row["extract_note"],
+        }
+
+    def aggregate_facets(
+        self, *, q: str = "", category: str = "", fmt: str = "",
+        modified_from: str = "", modified_to: str = "",
         visible: Callable[[str, str], bool] | None = None,
     ) -> dict[str, Any]:
-        page = max(1, page)
-        page_size = max(1, min(100, page_size))
-        offset = (page - 1) * page_size
-        cat_map = get_category_map(self._categories())
+        source, where, params, _, _ = self._document_filters(
+            q, category, fmt, modified_from, modified_to, visible,
+        )
+        names = get_category_map(self._categories())
+        categories, formats, months = Counter(), Counter(), Counter()
+        with closing(self.connect(readonly=True)) as conn:
+            if visible is not None:
+                conn.create_function("is_visible", 2, visible)
+            for cat, group, mtime in conn.execute(
+                "SELECT COALESCE(d.manual_category, d.auto_category), d.fmt_group, d.mtime "
+                f"{source}{where}", params,
+            ):
+                categories[cat] += 1
+                formats[group] += 1
+                months[datetime.fromtimestamp(mtime).strftime("%Y-%m")] += 1
 
+        def ranked(counts):
+            return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+        return {
+            "total": sum(categories.values()),
+            "byCategory": [{"id": k, "name": names.get(k, {}).get("name", k), "count": n}
+                           for k, n in ranked(categories)],
+            "byFormat": [{"fmt": k, "label": FORMAT_LABELS.get(k, k), "count": n}
+                         for k, n in ranked(formats)],
+            "byMonth": [{"month": k, "count": months[k]} for k in sorted(months, reverse=True)],
+        }
+
+    @staticmethod
+    def _document_filters(
+        q: str, category: str, fmt: str, modified_from: str, modified_to: str,
+        visible: Callable[[str, str], bool] | None, mount_id: str = "", tag: str = "",
+        starred_only: bool = False,
+    ) -> tuple[str, str, list[Any], list[str], bool]:
         where: list[str] = []
         params: list[Any] = []
         join_fts = False
@@ -667,6 +720,32 @@ class DocDatabase:
         )
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
+        return from_clause, where_sql, params, terms, join_fts
+
+    def query_documents(
+        self,
+        *,
+        q: str = "",
+        category: str = "",
+        mount_id: str = "",
+        fmt: str = "",
+        tag: str = "",
+        starred_only: bool = False,
+        modified_from: str = "",
+        modified_to: str = "",
+        sort: str = "mtime_desc",
+        page: int = 1,
+        page_size: int = 50,
+        visible: Callable[[str, str], bool] | None = None,
+    ) -> dict[str, Any]:
+        page = max(1, page)
+        page_size = max(1, min(100, page_size))
+        offset = (page - 1) * page_size
+        cat_map = get_category_map(self._categories())
+
+        from_clause, where_sql, params, terms, join_fts = self._document_filters(
+            q, category, fmt, modified_from, modified_to, visible, mount_id, tag, starred_only,
+        )
         order_map = {
             "mtime_desc": "d.mtime DESC, d.id DESC",
             "mtime_asc": "d.mtime ASC, d.id ASC",

@@ -686,16 +686,39 @@ import { filtersFor, installSearchTools } from './search-tools.js';
     $('btnNextPage').disabled = state.page >= totalPages;
   }
 
-  function syncMatchPages(doc) {
-    const pages = state.items.find(item => item.id === doc.id)?.matchPages || [];
-    if (doc.matchQuery === state.q && doc.matchPages?.join() === pages.join()) return false;
-    doc.matchQuery = state.q;
-    doc.matchPages = pages;
-    doc.hitPage = pages[0];
+  function replaceDocHash(doc) {
+    const params = new URLSearchParams({ doc: doc.id });
+    if (doc.hitPage) params.set('page', doc.hitPage);
+    if (state.q && [...state.q].length <= 1024) params.set('q', state.q);
+    history.replaceState(history.state, '', '#' + params);
+  }
+
+  function followDocHash() {
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const positive = value => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+    const id = params.get('doc');
+    const page = params.get('page');
+    const q = params.get('q') || '';
+    if (!positive(id) || (page !== null && !positive(page)) ||
+        [...q].length > 1024 || q.includes('\0') || new Set(q.split(/\s+/).filter(Boolean)).size > 64) return false;
+    state.q = $('searchInput').value = q;
+    state.page = 1;
+    state.sort = $('sortSelect').value = q.trim() ? 'relevance' : 'mtime_desc';
+    openDocument(Number(id), Number(page));
     return true;
   }
 
-  async function openDocument(docId) {
+  function syncMatchPages(doc) {
+    const pages = state.items.find(item => item.id === doc.id)?.matchPages || [];
+    if (doc.matchQuery === state.q && doc.matchPages?.join() === pages.join()) return false;
+    if (doc.matchQuery !== state.q) delete doc.linkPage;
+    doc.matchQuery = state.q;
+    doc.matchPages = pages;
+    doc.hitPage = doc.linkPage ?? pages[0];
+    return true;
+  }
+
+  async function openDocument(docId, page = 0) {
     const seq = ++docRequestSeq;
     if (docAbortCtrl) docAbortCtrl.abort();
     const controller = new AbortController();
@@ -717,6 +740,9 @@ import { filtersFor, installSearchTools } from './search-tools.js';
       const doc = await api(`/api/documents/${docId}/preview`, { signal: controller.signal });
       if (seq !== docRequestSeq) return;
       syncMatchPages(doc);
+      if (doc.previewMode === 'pdf' && page && (!doc.pageCount || page <= doc.pageCount)) {
+        doc.hitPage = doc.linkPage = page;
+      }
       state.currentDoc = doc;
       renderReader(doc);
       $('readerView').querySelector('.reader-header').hidden = false;
@@ -728,6 +754,7 @@ import { filtersFor, installSearchTools } from './search-tools.js';
   }
 
   function renderReader(doc) {
+    replaceDocHash(doc);
     const fmtEl = $('readerFmt');
     fmtEl.textContent = (doc.ext || doc.fmtGroup).replace('.', '');
     fmtEl.dataset.fmt = doc.fmtGroup;
@@ -1178,7 +1205,8 @@ import { filtersFor, installSearchTools } from './search-tools.js';
 
   $('pdfHits').addEventListener('change', (e) => {
     if (!state.currentDoc) return;
-    state.currentDoc.hitPage = Number(e.target.value);
+    state.currentDoc.hitPage = state.currentDoc.linkPage = Number(e.target.value);
+    replaceDocHash(state.currentDoc);
     renderReaderBody(state.currentDoc);
   });
 
@@ -1301,7 +1329,13 @@ import { filtersFor, installSearchTools } from './search-tools.js';
 
   applyStaticI18n();
   initTheme();
-  loadOverview().then(() => refreshList()).catch((err) => {
+  window.addEventListener('hashchange', () => {
+    if (followDocHash()) refreshList();
+  });
+  loadOverview().then(() => {
+    followDocHash();
+    return refreshList();
+  }).catch((err) => {
     $('listMeta').textContent = t('loadListFailed', err.message);
     showToast(err.message);
   });
