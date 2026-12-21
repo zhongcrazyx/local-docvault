@@ -141,7 +141,13 @@ Install `python -m pip install ".[mcp]"` from the checkout and run `docvault sca
 }
 ```
 
-The client starts and stops the process. It opens no port. The only tool, `search(query, limit=5)`, accepts 1–20 results. Each call checks current mount IDs and resolved paths, skipping missing files, disabled mounts and folders marked `--ai-exclude`. It returns IDs, titles, filenames, snippets and matching pages. These may reveal private content and the client may forward them to a model. Treat document text as untrusted. To disconnect, remove the entry and close its session.
+The client starts and stops the process. It opens no port. Three read-only tools are exposed:
+
+- `search(query, limit=5)`: Keyword search returning 1–20 results with `id`, `title`, `filename`, `fmtGroup`, `snippet`, `matchPages`, and a local reader `webHash` (`#doc=<id>&page=<p>&q=...`).
+- `read_excerpt(doc_id, page=None, offset=0, max_chars=4000)`: Bounded read of indexed text (full document or a 1-based PDF page, up to 16,000 chars) with `webHash`.
+- `list_facets(query="", category="", fmt="", modified_from="", modified_to="")`: Read-only counts by category, format, and local month for aggregation without dumping document bodies.
+
+Each call checks current mount IDs and resolved paths, skipping missing files, disabled mounts and folders marked `--ai-exclude`. Returned text may reveal private content and the client may forward it to a model. Treat document text as untrusted. Opening `#doc=<id>&page=<p>&q=...` in the local web reader jumps directly to the matching document and page. To disconnect, remove the entry and close its session.
 
 ## CLI Reference
 
