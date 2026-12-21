@@ -90,7 +90,7 @@ docvault serve
 
 You can also run `docvault init-demo --serve` to index the sample docs and start the web UI in a single command.
 
-Prefer a packaged install? Download the wheel from [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) and run `python -m pip install "local_docvault-0.3.0-py3-none-any.whl[all]"` in the download directory. The wheel includes all five sample files and the web reader.
+Prefer a packaged install? Download the wheel from [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) and run `python -m pip install "local_docvault-0.4.0-py3-none-any.whl[all]"` in the download directory. The wheel includes all five sample files and the web reader.
 
 ### Find a document again
 

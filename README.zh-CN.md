@@ -59,7 +59,7 @@ docvault serve
 
 > 也可直接运行 `docvault init-demo --serve` 一条命令完成示例索引并打开服务。
 
-也可以从 [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) 下载包含五份示例和阅读器的安装包，在下载目录运行 `python -m pip install "local_docvault-0.3.0-py3-none-any.whl[all]"`。
+也可以从 [GitHub Releases](https://github.com/zhongcrazyx/local-docvault/releases/latest) 下载包含五份示例和阅读器的安装包，在下载目录运行 `python -m pip install "local_docvault-0.4.0-py3-none-any.whl[all]"`。
 
 ### 如何找回常用文档
 

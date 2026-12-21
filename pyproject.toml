@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-docvault"
-version = "0.3.0"
+version = "0.4.0"
 description = "Privacy-first local full-text document vault & reader powered by SQLite FTS5 and zero-build web UI"
 readme = "README.md"
 license = { file = "LICENSE" }
